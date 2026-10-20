@@ -1,0 +1,7 @@
+test/**
+demo/**
+.vscode/**
+.github/**
+.playwright-mcp/**
+**/*.vsix
+.gitignore

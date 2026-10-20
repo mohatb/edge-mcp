@@ -1,0 +1,130 @@
+{
+  "name": "edge-mcp",
+  "version": "0.1.0",
+  "description": "Use Microsoft Edge (instead of VS Code's integrated browser) from Copilot Chat via Playwright MCP",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "edge-mcp": "bin/edge-mcp.mjs"
+  },
+  "engines": {
+    "node": ">=22",
+    "vscode": "^1.101.0"
+  },
+  "scripts": {
+    "start": "node bin/edge-mcp.mjs",
+    "demo": "node demo/server.mjs",
+    "test": "node --test --test-concurrency=1 \"test/*.test.mjs\"",
+    "package": "npx --yes @vscode/vsce package --allow-missing-repository --skip-license"
+  },
+  "dependencies": {
+    "@playwright/mcp": "0.0.83"
+  },
+  "displayName": "Edge Browser for Copilot",
+  "publisher": "edge-mcp",
+  "main": "./extension/extension.cjs",
+  "extensionKind": [
+    "workspace"
+  ],
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "edgeBrowser.toggle",
+        "title": "Toggle Microsoft Edge for Copilot",
+        "category": "Edge Browser"
+      },
+      {
+        "command": "edgeBrowser.enable",
+        "title": "Use Microsoft Edge for Copilot (turn on)",
+        "category": "Edge Browser"
+      },
+      {
+        "command": "edgeBrowser.disable",
+        "title": "Use the VS Code integrated browser (turn off)",
+        "category": "Edge Browser"
+      },
+      {
+        "command": "edgeBrowser.openEdge",
+        "title": "Open Edge (start / open URL)",
+        "category": "Edge Browser"
+      },
+      {
+        "command": "edgeBrowser.showStatus",
+        "title": "Show Edge connection status",
+        "category": "Edge Browser"
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "edgeBrowser.server",
+        "label": "Microsoft Edge"
+      }
+    ],
+    "configuration": {
+      "title": "Edge Browser",
+      "properties": {
+        "edgeBrowser.mode": {
+          "type": "string",
+          "enum": [
+            "launch",
+            "extension",
+            "attach"
+          ],
+          "default": "launch",
+          "markdownDescription": "`launch`: dedicated Edge profile started on demand. `extension`: your everyday Edge via the Playwright extension (you approve each session). `attach`: an Edge you started with a debug port (needs **Allow Attach**).",
+          "scope": "machine"
+        },
+        "edgeBrowser.port": {
+          "type": "integer",
+          "default": 9222,
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "Remote debugging port (loopback only).",
+          "scope": "machine"
+        },
+        "edgeBrowser.profileDirectory": {
+          "type": "string",
+          "default": "",
+          "description": "Edge profile name, e.g. \"Profile 1\" (extension mode).",
+          "scope": "machine"
+        },
+        "edgeBrowser.userDataDir": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Dedicated profile directory (default: a separate edge-mcp profile)."
+        },
+        "edgeBrowser.edgePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Path to msedge (auto-detected when empty)."
+        },
+        "edgeBrowser.headless": {
+          "type": "boolean",
+          "default": false,
+          "description": "Start Edge headless.",
+          "scope": "machine"
+        },
+        "edgeBrowser.allowAttach": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "Authorize attaching to an Edge that this extension did not launch. Exposes its tabs and signed-in sessions to Copilot."
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  }
+}

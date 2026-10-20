@@ -1,0 +1,134 @@
+import { test, before, after, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createDemoServer } from '../demo/server.mjs';
+import { McpClient, closeEdge, edgePath, removeProfile, root, tempDir, testProfileDir } from './helpers.mjs';
+
+const PORT = 9333;
+const skip = edgePath ? false : 'Microsoft Edge is not installed (set EDGE_PATH)';
+const refOf = (snapshot, re) => snapshot.match(re)?.[1];
+
+describe('Edge MCP end to end (demo app)', { skip }, () => {
+  let server, appUrl, appDir, client;
+  const state = tempDir('state');
+  const profile = testProfileDir('e2e');
+  const env = { XDG_STATE_HOME: state };
+  const args = ['--port', String(PORT), '--headless', '--user-data-dir', profile];
+
+  before(async () => {
+    appDir = tempDir('app');
+    fs.cpSync(path.join(root, 'demo', 'public'), appDir, { recursive: true });
+    server = createDemoServer(appDir);
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    appUrl = `http://localhost:${server.address().port}`;
+    client = new McpClient(args, env);
+    await client.initialize();
+  });
+
+  after(async () => {
+    await client?.close();
+    await closeEdge(PORT);
+    removeProfile(profile);
+    server?.close();
+  });
+
+  test('exposes Playwright browser tools + edge tools and steers away from the integrated browser', async () => {
+    const names = (await client.tools()).map(t => t.name);
+    for (const n of ['browser_navigate', 'browser_click', 'browser_snapshot', 'browser_take_screenshot', 'browser_console_messages', 'browser_tabs', 'edge_status', 'edge_connect'])
+      assert.ok(names.includes(n), `missing tool ${n}`);
+    const init = await new McpClient(args, env);
+    const result = await init.initialize();
+    await init.close();
+    assert.match(result.instructions, /Microsoft Edge/);
+    assert.match(result.instructions, /integrated browser/i);
+  });
+
+  test('edge_status reports a clear disconnected state before Edge is launched', async () => {
+    const s = JSON.parse((await client.call('edge_status')).text);
+    assert.equal(s.mode, 'launch');
+    assert.equal(s.connected, false);
+    assert.match(s.hint, /will launch/);
+  });
+
+  test('launches Edge on demand, finds the console error and the broken request', async () => {
+    const nav = await client.call('browser_navigate', { url: appUrl });
+    assert.equal(nav.isError, false, nav.text);
+    assert.match(nav.text, /Edge MCP Demo - Todos/);
+
+    const errors = await client.call('browser_console_messages', { level: 'error' });
+    assert.match(errors.text, /Cannot set properties of null/);
+
+    const snap = (await client.call('browser_snapshot')).text;
+    const input = refOf(snap, /textbox "New todo" \[ref=(\w+)\]/);
+    const add = refOf(snap, /button "Add" \[ref=(\w+)\]/);
+    assert.ok(input && add, snap);
+    await client.call('browser_type', { target: input, text: 'buy milk' });
+    await client.call('browser_click', { target: add });
+    const after = (await client.call('browser_snapshot')).text;
+    assert.match(after, /Could not add todo/);
+    assert.match((await client.call('browser_console_messages', { level: 'error' })).text, /Failed to add todo: HTTP 404/);
+
+    const shot = await client.call('browser_take_screenshot');
+    assert.ok(shot.content.some(c => c.type === 'image'), 'screenshot returned no image');
+  });
+
+  test('edge_status now shows the connected Edge, its authorization and the open tab', async () => {
+    const s = JSON.parse((await client.call('edge_status')).text);
+    assert.equal(s.connected, true);
+    assert.equal(s.authorized, true);
+    assert.match(s.browser, /^Edg\//);
+    assert.ok(s.tabs.some(t => t.url.startsWith(appUrl)));
+  });
+
+  test('supports multiple tabs', async () => {
+    await client.call('browser_tabs', { action: 'new', url: `${appUrl}/styles.css` });
+    const list = (await client.call('browser_tabs', { action: 'list' })).text;
+    assert.match(list, /0:.*Edge MCP Demo/);
+    assert.match(list, /1:.*styles\.css/);
+    await client.call('browser_tabs', { action: 'select', index: 0 });
+    assert.match((await client.call('browser_tabs', { action: 'close', index: 1 })).text, /Edge MCP Demo/);
+  });
+
+  test('after fixing the source, reloading in Edge shows no errors and the app works', async () => {
+    const appJs = path.join(appDir, 'app.js');
+    fs.writeFileSync(appJs, fs.readFileSync(appJs, 'utf8').replace("'todo-count'", "'todo-counter'").replace("'/api/todo'", "'/api/todos'"));
+    await client.call('browser_navigate', { url: appUrl });
+    assert.match((await client.call('browser_console_messages', { level: 'error' })).text, /Returning 0 messages/);
+    const snap = (await client.call('browser_snapshot')).text;
+    assert.match(snap, /Total: 1/);
+    await client.call('browser_type', { target: refOf(snap, /textbox "New todo" \[ref=(\w+)\]/), text: 'buy milk' });
+    await client.call('browser_click', { target: refOf(snap, /button "Add" \[ref=(\w+)\]/) });
+    const done = (await client.call('browser_snapshot')).text;
+    assert.match(done, /Total: 2/);
+    assert.match(done, /buy milk/);
+  });
+
+  test('reconnects gracefully after the user closes Edge', async () => {
+    await closeEdge(PORT);
+    const down = JSON.parse((await client.call('edge_status')).text);
+    assert.equal(down.connected, false);
+    const r = await client.call('browser_navigate', { url: appUrl });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text, /Edge MCP Demo - Todos/);
+    assert.equal(JSON.parse((await client.call('edge_status')).text).connected, true);
+  });
+
+  test('refuses to attach to an Edge it did not launch unless explicitly authorized', async () => {
+    const stranger = new McpClient(args, { XDG_STATE_HOME: tempDir('other-state') });
+    await stranger.initialize();
+    const denied = await stranger.call('browser_navigate', { url: appUrl });
+    assert.equal(denied.isError, true);
+    assert.match(denied.text, /Refusing to attach|not the dedicated/);
+    const st = JSON.parse((await stranger.call('edge_status')).text);
+    assert.equal(st.authorized, false);
+    assert.equal(st.tabs, undefined, 'tabs must not be listed before authorization');
+    await stranger.close();
+
+    const allowed = new McpClient([...args, '--allow-attach'], { XDG_STATE_HOME: tempDir('other-state') });
+    await allowed.initialize();
+    const ok = await allowed.call('browser_navigate', { url: appUrl });
+    assert.equal(ok.isError, false, ok.text);
+    await allowed.close();
+  });
+});

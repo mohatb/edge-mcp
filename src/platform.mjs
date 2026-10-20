@@ -1,0 +1,78 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+export function isWSL() {
+  if (process.platform !== 'linux') return false;
+  if (process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return true;
+  try {
+    return /microsoft/i.test(fs.readFileSync('/proc/version', 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+function winEnv(name) {
+  // cwd=/mnt/c avoids cmd.exe's "UNC paths are not supported" banner.
+  const out = execFileSync('cmd.exe', ['/c', `echo %${name}%`], { cwd: '/mnt/c', encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const v = out.trim();
+  return v && !v.includes('%') ? v : undefined;
+}
+
+export function wslToWindowsPath(p) {
+  return execFileSync('wslpath', ['-w', p], { encoding: 'utf8' }).trim();
+}
+
+export function windowsToWslPath(p) {
+  return execFileSync('wslpath', ['-u', p], { encoding: 'utf8' }).trim();
+}
+
+/** 'windows-host' means Edge runs on Windows (native or from WSL) so its loopback is the Windows loopback. */
+export function describePlatform() {
+  if (isWSL()) return 'wsl';
+  return process.platform;
+}
+
+export function findEdge(explicit) {
+  const candidates = [];
+  if (explicit) candidates.push(explicit);
+  if (process.env.EDGE_PATH) candidates.push(process.env.EDGE_PATH);
+  const platform = describePlatform();
+  if (platform === 'win32') {
+    for (const base of [process.env['PROGRAMFILES(X86)'], process.env.PROGRAMFILES, process.env.LOCALAPPDATA])
+      if (base) candidates.push(path.join(base, 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
+  } else if (platform === 'wsl') {
+    for (const base of ['/mnt/c/Program Files (x86)', '/mnt/c/Program Files'])
+      candidates.push(`${base}/Microsoft/Edge/Application/msedge.exe`);
+  } else if (platform === 'darwin') {
+    candidates.push('/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge');
+  } else {
+    candidates.push('/opt/microsoft/msedge/msedge', '/usr/bin/microsoft-edge-stable', '/usr/bin/microsoft-edge');
+  }
+  return candidates.find(c => fs.existsSync(c));
+}
+
+/** True when the Edge binary is a Windows executable (so its paths/loopback are Windows') while we run in WSL. */
+export function edgeIsWindowsFromWSL(edgePath) {
+  return isWSL() && /\.exe$/i.test(edgePath ?? '');
+}
+
+/** Dedicated, non-default profile dir. Chromium refuses remote debugging on the default profile dir (and it would expose real sessions). */
+export function defaultProfileDir(edgePath) {
+  if (edgeIsWindowsFromWSL(edgePath)) {
+    const local = winEnv('LOCALAPPDATA');
+    if (local) return `${local}\\edge-mcp\\profile`;
+  }
+  if (process.platform === 'win32') return path.join(process.env.LOCALAPPDATA ?? os.homedir(), 'edge-mcp', 'profile');
+  const state = process.env.XDG_STATE_HOME ?? path.join(os.homedir(), '.local', 'state');
+  return process.platform === 'darwin'
+    ? path.join(os.homedir(), 'Library', 'Application Support', 'edge-mcp', 'profile')
+    : path.join(state, 'edge-mcp', 'profile');
+}
+
+/** Records which debug endpoints this tool launched itself (see EdgeSession.trusted). Kept outside the browser profile. */
+export function stateFile() {
+  const base = process.env.XDG_STATE_HOME ?? (process.platform === 'win32' ? process.env.LOCALAPPDATA : undefined) ?? path.join(os.homedir(), '.local', 'state');
+  return path.join(base, 'edge-mcp', 'launched.json');
+}

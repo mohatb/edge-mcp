@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Edge MCP Demo - Todos</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main>
+    <h1>Todos</h1>
+    <p>Total: <span id="todo-counter">0</span></p>
+    <form id="add-form">
+      <label for="new-title">New todo</label>
+      <input id="new-title" name="title" required>
+      <button type="submit">Add</button>
+    </form>
+    <p id="error" role="alert" hidden></p>
+    <ul id="todo-list"></ul>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
