@@ -24,6 +24,11 @@ export function edgeArgs({ port, userDataDir, profileDirectory, headless, extra 
     `--user-data-dir=${userDataDir}`,
     '--no-first-run',
     '--no-default-browser-check',
+    // Without these a minimized or covered window is throttled and screenshots/clicks time out.
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+    '--disable-features=CalculateNativeWinOcclusion',
     ...extra,
   ];
   if (profileDirectory) args.push(`--profile-directory=${profileDirectory}`);
@@ -37,14 +42,20 @@ export function launchEdge({ edgePath, ...rest }) {
   const child = spawn(edgePath, args, { detached: true, stdio: 'ignore', windowsHide: false });
   child.on('error', () => {});
   child.unref();
-  return { pid: child.pid, windows: edgeIsWindowsFromWSL(edgePath) };
+  // A launcher that exits quickly means Edge handed the request to an already running instance (no debug port then).
+  const exited = new Promise(resolve => child.once('exit', code => resolve(code ?? -1)));
+  return { pid: child.pid, windows: edgeIsWindowsFromWSL(edgePath), exited };
 }
 
-export async function waitForEndpoint(port, timeoutMs = 20000) {
+/** Resolves with the /json/version payload, or undefined on timeout / when the launcher exited and no endpoint appeared. */
+export async function waitForEndpoint(port, timeoutMs = 20000, exited) {
   const deadline = Date.now() + timeoutMs;
+  let exitedAt;
+  exited?.then(() => (exitedAt ??= Date.now()));
   while (Date.now() < deadline) {
     const v = await probe(port);
     if (v) return v;
+    if (exitedAt && Date.now() - exitedAt > 2500) return undefined;
     await new Promise(r => setTimeout(r, 300));
   }
   return undefined;

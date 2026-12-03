@@ -51,6 +51,16 @@
         "category": "Edge Browser"
       },
       {
+        "command": "edgeBrowser.selectProfile",
+        "title": "Select Edge profile\u2026",
+        "category": "Edge Browser"
+      },
+      {
+        "command": "edgeBrowser.toggleWindow",
+        "title": "Show / hide the Edge window",
+        "category": "Edge Browser"
+      },
+      {
         "command": "edgeBrowser.openEdge",
         "title": "Open Edge (start / open URL)",
         "category": "Edge Browser"
@@ -78,7 +88,7 @@
             "attach"
           ],
           "default": "launch",
-          "markdownDescription": "`launch`: dedicated Edge profile started on demand. `extension`: your everyday Edge via the Playwright extension (you approve each session). `attach`: an Edge you started with a debug port (needs **Allow Attach**).",
+          "markdownDescription": "Prefer the **Edge Browser: Select Edge profile\u2026** command. `launch`: dedicated edge-mcp profile, started on demand. `extension`: one of your real Edge profiles (its open tabs and logins) via the Playwright extension; you approve each session. `attach`: an Edge you started with a debug port (needs **Allow Attach**).",
           "scope": "machine"
         },
         "edgeBrowser.port": {
@@ -92,7 +102,7 @@
         "edgeBrowser.profileDirectory": {
           "type": "string",
           "default": "",
-          "description": "Edge profile name, e.g. \"Profile 1\" (extension mode).",
+          "description": "Edge profile folder for extension mode, e.g. \"Default\" or \"Profile 1\" (set by the Select Edge profile command; empty = the last used profile).",
           "scope": "machine"
         },
         "edgeBrowser.userDataDir": {
@@ -107,17 +117,17 @@
           "scope": "machine",
           "description": "Path to msedge (auto-detected when empty)."
         },
-        "edgeBrowser.headless": {
-          "type": "boolean",
-          "default": false,
-          "description": "Start Edge headless.",
-          "scope": "machine"
-        },
         "edgeBrowser.allowAttach": {
           "type": "boolean",
           "default": false,
           "scope": "machine",
           "markdownDescription": "Authorize attaching to an Edge that this extension did not launch. Exposes its tabs and signed-in sessions to Copilot."
+        },
+        "edgeBrowser.showWindow": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "Show the Edge window (dedicated profile only). **Off (default): Edge runs without a window**, so it never takes your keyboard or mouse. When on, Edge takes keyboard focus when it starts and whenever Copilot opens or switches tabs. Applies the next time Edge starts."
         }
       }
     }

@@ -11,11 +11,16 @@ function activate(context) {
 
   const bar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   bar.command = 'edgeBrowser.toggle';
+  const describeTarget = () => {
+    const cfg = vscode.workspace.getConfiguration('edgeBrowser');
+    if (cfg.get('mode', 'launch') === 'extension') return `my profile ${cfg.get('profileDirectory', '') || '(last used)'}`;
+    return cfg.get('showWindow', false) ? 'dedicated profile, window shown' : 'dedicated profile, background';
+  };
   const render = () => {
     const on = toggle.enabled;
-    bar.text = on ? '$(globe) Edge: ON' : '$(globe) Edge: OFF';
+    bar.text = on ? `$(globe) Edge: ON` : '$(globe) Edge: OFF';
     bar.tooltip = on
-      ? 'Copilot uses Microsoft Edge (Playwright MCP). Click to switch back to the VS Code integrated browser.'
+      ? `Copilot uses Microsoft Edge: ${describeTarget()}. Click to switch back to the VS Code integrated browser.`
       : 'Copilot uses the VS Code integrated browser. Click to use Microsoft Edge instead.';
     bar.backgroundColor = on ? new vscode.ThemeColor('statusBarItem.prominentBackground') : undefined;
     bar.show();
@@ -30,7 +35,9 @@ function activate(context) {
       resolveMcpServerDefinition: def => def,
     }),
     vscode.workspace.onDidChangeConfiguration(e => {
-      if (e.affectsConfiguration('edgeBrowser') && toggle.enabled) toggle.emitter.fire();
+      if (!e.affectsConfiguration('edgeBrowser')) return;
+      if (toggle.enabled) toggle.emitter.fire();
+      else render();
     }),
   );
 
@@ -49,6 +56,60 @@ function activate(context) {
     vscode.commands.registerCommand('edgeBrowser.toggle', () => (toggle.enabled ? turnOff() : turnOn())),
     vscode.commands.registerCommand('edgeBrowser.enable', turnOn),
     vscode.commands.registerCommand('edgeBrowser.disable', turnOff),
+    vscode.commands.registerCommand('edgeBrowser.selectProfile', async () => {
+      const { error, profiles = [] } = await toggle.listProfiles();
+      if (error) return vscode.window.showErrorMessage(`Edge Browser: ${error}`);
+      const current = toggle.selection().profile;
+      const items = [
+        {
+          label: '$(globe) Dedicated Edge profile (recommended)',
+          description: current === undefined ? 'current' : '',
+          detail: 'Separate profile owned by edge-mcp. No extension needed. By default it runs without a window, so it never takes over your keyboard. Log in once and it stays logged in.',
+          pick: { kind: 'dedicated' },
+        },
+        ...profiles.map(p => ({
+          label: `$(account) ${p.name}`,
+          description: `${p.dir}${p.user ? ` · ${p.user}` : ''}${current === p.dir ? ' · current' : ''}`,
+          detail: `Your real profile: its open tabs and signed-in sessions. ${p.extensionInstalled ? 'Playwright Extension is installed; you approve each session in Edge.' : 'The Playwright Extension is NOT installed in it yet (the next step offers to open the install page).'}`,
+          pick: { kind: 'real', dir: p.dir, name: p.name, installed: p.extensionInstalled },
+        })),
+      ];
+      const chosen = await vscode.window.showQuickPick(items, { title: 'Edge Browser: choose the profile Copilot uses', matchOnDescription: true, matchOnDetail: true });
+      if (!chosen) return;
+      const { pick } = chosen;
+      if (pick.kind === 'dedicated') {
+        await toggle.useDedicatedProfile();
+        vscode.window.showInformationMessage('Edge Browser: using the dedicated edge-mcp profile.');
+      } else {
+        await toggle.useRealProfile(pick.dir);
+        if (pick.installed) {
+          vscode.window.showInformationMessage(`Edge Browser: using your profile "${pick.name}". On the first browser call Edge opens a tab where you click "Allow & select" (that moves focus to Edge once).`);
+        } else {
+          const act = await vscode.window.showWarningMessage(`The Playwright Extension is not installed in "${pick.name}". Install it in that profile first, otherwise browser calls fail.`, 'Open install page in Edge');
+          if (act) await toggle.openExtensionInstallPage(pick.dir);
+        }
+      }
+      if (!toggle.enabled) {
+        const act = await vscode.window.showInformationMessage('Edge Browser is OFF. Turn it on so Copilot uses this profile?', 'Turn on');
+        if (act) await turnOn();
+      }
+    }),
+    vscode.commands.registerCommand('edgeBrowser.toggleWindow', async () => {
+      const cfg = vscode.workspace.getConfiguration('edgeBrowser');
+      const show = !cfg.get('showWindow', false);
+      await toggle.setShowWindow(show);
+      const msg = show
+        ? 'Edge window will be shown. Note that Edge then takes keyboard focus when it starts and when Copilot switches tabs.'
+        : 'Edge will run in the background (no window), so it never takes your keyboard or mouse.';
+      const restart = await vscode.window.showInformationMessage(`${msg} It applies the next time Edge starts.`, 'Restart Edge now');
+      if (restart) {
+        try {
+          await toggle.restartEdge();
+        } catch (e) {
+          vscode.window.showErrorMessage(`Edge Browser: ${e.message}`);
+        }
+      }
+    }),
     vscode.commands.registerCommand('edgeBrowser.openEdge', async () => {
       const url = await vscode.window.showInputBox({ prompt: 'URL to open in Microsoft Edge (leave empty to just start Edge)', value: 'http://localhost:3000' });
       if (url === undefined) return;

@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { startTunnel } from './wsl-tunnel.mjs';
-import { describePlatform, defaultProfileDir, stateFile, edgeIsWindowsFromWSL, findEdge, isWSL } from './platform.mjs';
+import { describePlatform, defaultProfileDir, stateFile, edgeIsWindowsFromWSL, findEdge, isWSL, PLAYWRIGHT_EXTENSION_URL, hasPlaywrightExtension, listEdgeProfiles, readablePath, realEdgeDataDir } from './platform.mjs';
+import { openCdp } from './cdp.mjs';
 import { launchEdge, listTabs, probe, waitForEndpoint } from './edge.mjs';
 
 function readState(file) {
@@ -29,7 +30,16 @@ export class EdgeSession {
     this.tunnel = undefined;
     this.browserId = undefined;
     this.lastError = undefined;
+    this.readyUntil = 0;
     this.mutex = Promise.resolve();
+  }
+
+  /** Probing Edge goes through a powershell.exe tunnel under WSL (~0.5s when the connection is cold), so trust a recent success. */
+  static READY_TTL_MS = 10000;
+
+  /** Forget that Edge was reachable (called when a browser call fails or Edge disappears). */
+  invalidate() {
+    this.readyUntil = 0;
   }
 
   get usesTunnel() {
@@ -98,8 +108,10 @@ export class EdgeSession {
     const { mode, port } = this.cfg;
     if (mode === 'extension') {
       if (!this.edgePath) throw new Error('Microsoft Edge was not found. Install Edge or pass --edge-path / set EDGE_PATH.');
+      this.checkExtensionInstalled();
       return;
     }
+    if (Date.now() < this.readyUntil) return;
     if (!this.edgePath && mode === 'launch') throw new Error('Microsoft Edge was not found. Install Edge or pass --edge-path / set EDGE_PATH.');
     await this.startTunnelIfNeeded();
 
@@ -109,10 +121,10 @@ export class EdgeSession {
         throw new Error(`No Edge debug endpoint on 127.0.0.1:${port}. Start Edge with --remote-debugging-port=${port} --remote-debugging-address=127.0.0.1 and a non-default --user-data-dir, or use mode "launch" so edge-mcp starts it for you.`);
       }
       this.log(`launching Edge (profile ${this.userDataDir})`);
-      launchEdge({ edgePath: this.edgePath, port, userDataDir: this.userDataDir, profileDirectory: this.cfg.profileDirectory, headless: this.cfg.headless, startUrl: this.cfg.startUrl });
-      version = await waitForEndpoint(this.localPort);
+      const launched = launchEdge({ edgePath: this.edgePath, port, userDataDir: this.userDataDir, profileDirectory: this.cfg.profileDirectory, headless: this.cfg.headless, startUrl: this.cfg.startUrl });
+      version = await waitForEndpoint(this.localPort, 20000, launched.exited);
       if (version) this.rememberLaunched(version);
-      else throw new Error(`Edge was started but its debug endpoint on 127.0.0.1:${port} never came up. If Edge was already running with this profile without a debug port, close it and retry.`);
+      else throw new Error(`Edge could not be started with a debug port on 127.0.0.1:${port}: an Edge window is already open on this profile (${this.userDataDir}) without one, so Edge handed the launch to it. Close that Edge window (it is the edge-mcp profile, not your everyday one) and retry, or pick another profile with edgeBrowser.userDataDir.`);
     }
 
     const trusted = mode === 'launch' && this.trusted(version);
@@ -127,8 +139,63 @@ export class EdgeSession {
     const id = browserIdOf(version);
     const restarted = this.browserId && this.browserId !== id;
     this.browserId = id;
+    this.readyUntil = Date.now() + EdgeSession.READY_TTL_MS;
     if (restarted) await proxy.restartChild('Edge was restarted');
     this.lastError = undefined;
+  }
+
+  /** Profile Playwright's extension connect page will open in: the configured one, else Edge's last used. */
+  extensionProfile() {
+    const dataDir = this.cfg.userDataDir ? readablePath(this.cfg.userDataDir) : realEdgeDataDir(this.edgePath);
+    const profiles = dataDir ? listEdgeProfiles(dataDir) : [];
+    const dir = this.cfg.profileDirectory ?? profiles.find(p => p.lastUsed)?.dir ?? 'Default';
+    return { dataDir, dir, profile: profiles.find(p => p.dir === dir), profiles };
+  }
+
+  /** Without the Playwright extension the connect page cannot load and Playwright waits forever, so fail early with instructions. */
+  checkExtensionInstalled() {
+    const { dataDir, dir, profile, profiles } = this.extensionProfile();
+    if (!dataDir || hasPlaywrightExtension(dataDir, dir)) return;
+    const label = profile ? `"${dir}" (${profile.name}${profile.user ? `, ${profile.user}` : ''})` : `"${dir}"`;
+    const others = profiles.filter(p => p.dir !== dir && hasPlaywrightExtension(dataDir, p.dir)).map(p => `"${p.dir}"`);
+    throw new Error(
+      `The Playwright Extension is not installed in the Edge profile ${label}, so Edge cannot be connected. ` +
+        `Install it in that profile (${PLAYWRIGHT_EXTENSION_URL}; Edge asks to allow extensions from the Chrome Web Store), then retry. ` +
+        (others.length ? `It is installed in ${others.join(', ')}: set the profile to one of those instead. ` : '') +
+        'Or switch to the dedicated profile (mode "launch"), which needs no extension.',
+    );
+  }
+
+  /** Close the Edge that edge-mcp launched (used to apply a window-mode change). Returns false when nothing is running. */
+  async closeBrowser() {
+    const version = await probe(this.localPort);
+    if (!version) return false;
+    if (!(this.cfg.mode === 'launch' && this.trusted(version))) throw new Error('The running Edge was not launched by edge-mcp, so it will not be closed.');
+    const cdp = await openCdp(`ws://127.0.0.1:${this.localPort}/devtools/browser/${browserIdOf(version)}`);
+    try {
+      await cdp.send('Browser.close');
+    } catch {
+      // the connection drops as Edge exits
+    }
+    this.invalidate();
+    return true;
+  }
+
+  /** A minimized window is not painted, so screenshots time out. Restore it (without touching other windows). Returns true if it was restored. */
+  async restoreMinimizedWindow() {
+    if (this.cfg.mode === 'extension' || !this.browserId) return false;
+    const cdp = await openCdp(`ws://127.0.0.1:${this.localPort}/devtools/browser/${this.browserId}`);
+    try {
+      const { targetInfos } = await cdp.send('Target.getTargets');
+      const page = targetInfos.find(t => t.type === 'page');
+      if (!page) return false;
+      const { windowId, bounds } = await cdp.send('Browser.getWindowForTarget', { targetId: page.targetId });
+      if (bounds.windowState !== 'minimized') return false;
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+      return true;
+    } finally {
+      cdp.close();
+    }
   }
 
   async status() {
@@ -144,12 +211,19 @@ export class EdgeSession {
       connected: false,
     };
     if (mode === 'extension') {
-      s.note = 'Extension mode: Edge is connected per session through the Playwright extension. Use browser_tabs to list/select tabs; the extension connect page in Edge asks you to authorize one.';
+      const { dir, profile, dataDir } = this.extensionProfile();
+      s.profileDirectory = dir;
+      s.profileName = profile?.name ?? null;
+      s.extensionInstalled = dataDir ? hasPlaywrightExtension(dataDir, dir) : null;
+      s.note = s.extensionInstalled === false
+        ? `The Playwright Extension is NOT installed in profile "${dir}": install it from ${PLAYWRIGHT_EXTENSION_URL} (browser calls fail until then).`
+        : 'Extension mode: Edge is connected per session through the Playwright extension. The first browser call opens a connect tab in Edge where you click "Allow & select".';
       return s;
     }
     if (this.usesTunnel) await this.startTunnelIfNeeded().catch(e => (s.error = e.message));
     const version = await probe(this.localPort);
     if (!version) {
+      this.invalidate();
       s.hint = mode === 'launch' ? 'Edge is not running; the next browser_* call (or edge_connect) will launch it.' : `Start Edge with --remote-debugging-port=${port}.`;
       return s;
     }

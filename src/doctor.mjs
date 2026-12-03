@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { EdgeSession } from './session.mjs';
-import { isWSL } from './platform.mjs';
+import { findEdge, hasPlaywrightExtension, isWSL, listEdgeProfiles, PLAYWRIGHT_EXTENSION_URL, realEdgeDataDir } from './platform.mjs';
 
 export async function doctor(cfg, playwrightCliPath, log = console.log) {
   let failed = false;
@@ -36,4 +36,25 @@ export async function doctor(cfg, playwrightCliPath, log = console.log) {
   session.close();
   log('\nVS Code: run `edge-mcp setup` in your workspace, reload the window, and use Copilot Chat in Agent mode.');
   return failed ? 1 : 0;
+}
+
+/** List the real Edge profiles and whether the Playwright extension (needed for extension mode) is installed in each. */
+export function profiles(cfg, log = console.log) {
+  const edgePath = findEdge(cfg.edgePath);
+  if (!edgePath) {
+    log('Microsoft Edge was not found. Install Edge or pass --edge-path / set EDGE_PATH.');
+    return 1;
+  }
+  const dataDir = realEdgeDataDir(edgePath);
+  const list = dataDir ? listEdgeProfiles(dataDir) : [];
+  if (!list.length) {
+    log(`No Edge profiles found in ${dataDir ?? '(unknown location)'}.`);
+    return 1;
+  }
+  log(`Edge profiles in ${dataDir}:`);
+  for (const p of list) {
+    log(`  ${p.dir.padEnd(12)} ${p.name}${p.user ? ` <${p.user}>` : ''}${p.lastUsed ? ' (last used)' : ''}  Playwright Extension: ${hasPlaywrightExtension(dataDir, p.dir) ? 'installed' : 'NOT installed'}`);
+  }
+  log(`\nUse one with:  edge-mcp --mode extension --profile-directory "<folder>"   (install the extension first: ${PLAYWRIGHT_EXTENSION_URL})`);
+  return 0;
 }

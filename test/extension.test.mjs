@@ -27,11 +27,14 @@ function fakeVscode(initialGlobal = {}) {
       constructor(label, command, args, env, version) { Object.assign(this, { label, command, args, env, version }); }
     },
     workspace: {
-      getConfiguration: section => ({
-        get: (k, d) => global[`${section}.${k}`] ?? DEFAULTS[`${section}.${k}`] ?? d,
-        inspect: k => ({ globalValue: global[k], workspaceValue: workspace[k], defaultValue: k === HOOKS_SETTING ? DEFAULT_HOOKS : undefined }),
-        update: async (k, v) => (v === undefined ? delete global[k] : (global[k] = v)),
-      }),
+      getConfiguration: section => {
+        const key = k => (section ? `${section}.${k}` : k);
+        return {
+          get: (k, d) => global[key(k)] ?? DEFAULTS[key(k)] ?? d,
+          inspect: k => ({ globalValue: global[key(k)], workspaceValue: workspace[key(k)], defaultValue: key(k) === HOOKS_SETTING ? DEFAULT_HOOKS : undefined }),
+          update: async (k, v) => (v === undefined ? delete global[key(k)] : (global[key(k)] = v)),
+        };
+      },
     },
   };
   return { vscode, global, workspace, listeners };
@@ -64,6 +67,7 @@ describe('Edge toggle extension core', () => {
     assert.equal(def.command, 'node');
     assert.equal(def.args[0], path.join(root, 'bin/edge-mcp.mjs'));
     assert.deepEqual(def.args.slice(1, 3), ['--port', '9222']);
+    assert.ok(def.args.includes('--headless'), 'background (no window) is the default so Edge cannot take keyboard focus');
   });
 
   test('disable restores the previous values exactly (including "unset")', async () => {
@@ -104,9 +108,28 @@ describe('Edge toggle extension core', () => {
   });
 
   test('server args follow the extension settings', async () => {
-    const f = fakeVscode({ 'edgeBrowser.mode': 'extension', 'edgeBrowser.port': 9444, 'edgeBrowser.headless': true, 'edgeBrowser.profileDirectory': 'Profile 1' });
+    const f = fakeVscode({ 'edgeBrowser.mode': 'extension', 'edgeBrowser.port': 9444, 'edgeBrowser.profileDirectory': 'Profile 1', 'edgeBrowser.userDataDir': '/custom' });
     const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root });
-    assert.deepEqual(t.serverArgs().slice(1), ['--mode', 'extension', '--port', '9444', '--profile-directory', 'Profile 1', '--headless']);
+    assert.deepEqual(t.serverArgs().slice(1), ['--mode', 'extension', '--port', '9444', '--profile-directory', 'Profile 1', '--headless'], 'extension mode must ignore a custom user data dir');
+    const shown = fakeVscode({ 'edgeBrowser.showWindow': true });
+    assert.ok(!new EdgeToggle({ vscode: shown.vscode, context: fakeContext(), root }).serverArgs().includes('--headless'));
+  });
+
+  test('profile selection switches between the dedicated profile and a real one', async () => {
+    const f = fakeVscode();
+    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root });
+    let fired = 0;
+    t.onDidChange(() => fired++);
+    assert.equal(t.selection().profile, undefined);
+    await t.useRealProfile('Profile 1');
+    assert.equal(f.global['edgeBrowser.mode'], 'extension');
+    assert.equal(t.selection().profile, 'Profile 1');
+    assert.deepEqual(t.serverArgs().slice(1, 6), ['--mode', 'extension', '--port', '9222', '--profile-directory']);
+    await t.useDedicatedProfile();
+    assert.equal(f.global['edgeBrowser.mode'], 'launch');
+    assert.ok(!('edgeBrowser.profileDirectory' in f.global));
+    assert.equal(t.selection().profile, undefined);
+    assert.equal(fired, 2);
   });
 });
 

@@ -76,3 +76,38 @@ export function stateFile() {
   const base = process.env.XDG_STATE_HOME ?? (process.platform === 'win32' ? process.env.LOCALAPPDATA : undefined) ?? path.join(os.homedir(), '.local', 'state');
   return path.join(base, 'edge-mcp', 'launched.json');
 }
+
+export const PLAYWRIGHT_EXTENSION_ID = 'mmlmfjhmonkocbjadbfplnigmagldckm';
+export const PLAYWRIGHT_EXTENSION_URL = `https://chromewebstore.google.com/detail/playwright-extension/${PLAYWRIGHT_EXTENSION_ID}`;
+
+/** A path that may be a Windows path (C:\...) when we run inside WSL, converted to something this process can read. */
+export function readablePath(p) {
+  return isWSL() && /^[A-Za-z]:[\\/]/.test(p) ? windowsToWslPath(p) : p;
+}
+
+/** The user's real Edge "User Data" directory, as a path this process can read. */
+export function realEdgeDataDir(edgePath) {
+  if (edgeIsWindowsFromWSL(edgePath)) {
+    const local = winEnv('LOCALAPPDATA');
+    return local ? windowsToWslPath(`${local}\\Microsoft\\Edge\\User Data`) : undefined;
+  }
+  if (process.platform === 'win32') return path.join(process.env.LOCALAPPDATA ?? '', 'Microsoft', 'Edge', 'User Data');
+  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'Microsoft Edge');
+  return path.join(os.homedir(), '.config', 'microsoft-edge');
+}
+
+/** Profiles of an Edge user data dir (from "Local State"), newest-used first. */
+export function listEdgeProfiles(dataDir) {
+  try {
+    const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'Local State'), 'utf8'));
+    const last = state.profile?.last_used;
+    const profiles = Object.entries(state.profile?.info_cache ?? {}).map(([dir, i]) => ({ dir, name: i.name, user: i.user_name || undefined, lastUsed: dir === last }));
+    return profiles.sort((a, b) => Number(b.lastUsed) - Number(a.lastUsed));
+  } catch {
+    return [];
+  }
+}
+
+export function hasPlaywrightExtension(dataDir, profileDir) {
+  return fs.existsSync(path.join(dataDir, profileDir, 'Extensions', PLAYWRIGHT_EXTENSION_ID));
+}

@@ -112,3 +112,26 @@ export function removeProfile(dir) {
     // best effort
   }
 }
+
+/** Start a plain Edge (no debug port) on a profile, like a user opening it by hand. Returns a stop() that kills it. */
+export function startPlainEdge(profile) {
+  const child = spawn(edgePath, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { detached: true, stdio: 'ignore' });
+  child.on('error', () => {});
+  child.unref();
+  return () => {
+    if (isWSL() && /\.exe$/i.test(edgePath)) {
+      const tag = profile.split('\\').pop();
+      try {
+        execFileSync('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | ? { $_.CommandLine -match '${tag}' } | % { Stop-Process -Id $_.ProcessId -Force -EA SilentlyContinue }`], { stdio: 'ignore', timeout: 30000 });
+      } catch {
+        // best effort
+      }
+    } else {
+      try {
+        process.kill(-child.pid);
+      } catch {
+        // already gone
+      }
+    }
+  };
+}

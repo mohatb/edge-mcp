@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createDemoServer } from '../demo/server.mjs';
-import { McpClient, closeEdge, edgePath, removeProfile, root, tempDir, testProfileDir } from './helpers.mjs';
+import { McpClient, closeEdge, edgePath, removeProfile, root, startPlainEdge, tempDir, testProfileDir } from './helpers.mjs';
 
 const PORT = 9333;
 const skip = edgePath ? false : 'Microsoft Edge is not installed (set EDGE_PATH)';
@@ -90,11 +90,27 @@ describe('Edge MCP end to end (demo app)', { skip }, () => {
     assert.match((await client.call('browser_tabs', { action: 'close', index: 1 })).text, /Edge MCP Demo/);
   });
 
+  test('reload and forward exist (the wrapped Playwright server has neither)', async () => {
+    await client.call('browser_navigate', { url: appUrl });
+    await client.call('browser_navigate', { url: `${appUrl}/styles.css` });
+    await client.call('browser_navigate_back');
+    const fwd = await client.call('browser_navigate_forward');
+    assert.equal(fwd.isError, false, fwd.text);
+    assert.match(fwd.text, /styles\.css/);
+    await client.call('browser_evaluate', { function: '() => { window.__marker = 1; return "set"; }' });
+    const rel = await client.call('browser_reload');
+    assert.equal(rel.isError, false, rel.text);
+    assert.match((await client.call('browser_evaluate', { function: '() => String(window.__marker)' })).text, /undefined/, 'the page must actually have reloaded');
+    assert.match((await client.call('browser_tabs', { action: 'list' })).text, /styles\.css/);
+  });
+
   test('after fixing the source, reloading in Edge shows no errors and the app works', async () => {
     const appJs = path.join(appDir, 'app.js');
     fs.writeFileSync(appJs, fs.readFileSync(appJs, 'utf8').replace("'todo-count'", "'todo-counter'").replace("'/api/todo'", "'/api/todos'"));
     await client.call('browser_navigate', { url: appUrl });
-    assert.match((await client.call('browser_console_messages', { level: 'error' })).text, /Returning 0 messages/);
+    // A component extension Edge ships in fresh profiles logs an unrelated "Permissions policy violation" now and then; only the app's own errors matter.
+    const errors = (await client.call('browser_console_messages', { level: 'error' })).text;
+    assert.doesNotMatch(errors, /TypeError|app\.js|localhost/);
     const snap = (await client.call('browser_snapshot')).text;
     assert.match(snap, /Total: 1/);
     await client.call('browser_type', { target: refOf(snap, /textbox "New todo" \[ref=(\w+)\]/), text: 'buy milk' });
@@ -130,5 +146,36 @@ describe('Edge MCP end to end (demo app)', { skip }, () => {
     const ok = await allowed.call('browser_navigate', { url: appUrl });
     assert.equal(ok.isError, false, ok.text);
     await allowed.close();
+  });
+});
+
+describe('fails fast instead of hanging', { skip }, () => {
+  test('extension mode on a profile without the Playwright extension answers immediately with install steps', async () => {
+    const c = new McpClient(['--mode', 'extension', '--user-data-dir', tempDir('noext'), '--profile-directory', 'Default'], { XDG_STATE_HOME: tempDir('s') });
+    await c.initialize();
+    const t = Date.now();
+    const r = await c.call('browser_navigate', { url: 'http://localhost:1/' });
+    await c.close();
+    assert.equal(r.isError, true);
+    assert.match(r.text, /Playwright Extension is not installed/);
+    assert.ok(Date.now() - t < 5000, `took ${Date.now() - t}ms`);
+  });
+
+  test('a profile already open without a debug port is reported within seconds, not after the 20s endpoint wait', async () => {
+    const profile = testProfileDir('handoff');
+    const stop = startPlainEdge(profile);
+    await new Promise(r => setTimeout(r, 6000));
+    const c = new McpClient(['--port', '9338', '--headless', '--user-data-dir', profile], { XDG_STATE_HOME: tempDir('s') });
+    await c.initialize();
+    const t = Date.now();
+    const r = await c.call('browser_navigate', { url: 'http://localhost:1/' });
+    const took = Date.now() - t;
+    await c.close();
+    stop();
+    await new Promise(r => setTimeout(r, 2500));
+    removeProfile(profile);
+    assert.equal(r.isError, true);
+    assert.match(r.text, /already open on this profile/);
+    assert.ok(took < 12000, `took ${took}ms`);
   });
 });

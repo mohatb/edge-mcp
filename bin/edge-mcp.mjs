@@ -28,6 +28,9 @@ if (cfg.help) {
 } else if (cfg.command === 'uninstall') {
   const { uninstall } = await import('../src/setup.mjs');
   await uninstall(cfg);
+} else if (cfg.command === 'profiles') {
+  const { profiles } = await import('../src/doctor.mjs');
+  process.exitCode = profiles(cfg);
 } else if (cfg.command === 'doctor') {
   const { doctor } = await import('../src/doctor.mjs');
   process.exitCode = await doctor(cfg, playwrightCli());
@@ -37,15 +40,20 @@ if (cfg.help) {
 } else {
   const { EdgeSession } = await import('../src/session.mjs');
   const { McpProxy } = await import('../src/proxy.mjs');
-  const { INSTRUCTIONS, OWN_TOOLS, makeOwnToolHandler } = await import('../src/tools.mjs');
+  const { INSTRUCTIONS, OWN_TOOLS, makeOwnToolHandler, makeRecovery, makeWatchdog } = await import('../src/tools.mjs');
 
   const session = new EdgeSession(cfg, log);
-  const proxy = new McpProxy({
+  let proxy;
+  const { watchdog, onCallOk } = makeWatchdog(session);
+  proxy = new McpProxy({
     childCommand: process.execPath,
     childArgs: () => [playwrightCli(), ...session.playwrightArgs()],
     ownTools: OWN_TOOLS,
     callOwnTool: makeOwnToolHandler(session),
     beforeCall: (_name, p) => session.ensureReady(p),
+    recover: makeRecovery(session, () => proxy),
+    watchdog,
+    onCallOk,
     instructions: INSTRUCTIONS,
     log,
   });

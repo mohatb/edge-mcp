@@ -35,10 +35,21 @@ What the toggle does (all user-level, so it applies to every workspace; nothing 
 | `workbench.browser.enableChatTools=false`, `workbench.browser.openLocalhostLinks=false`, `workbench.externalBrowser="edge"` (previous values are saved) | Restores those three settings to exactly what they were (or unsets them) |
 | Adds `~/.edge-mcp/hooks` to `chat.hookFilesLocations`: a hook that denies the integrated-browser tools that remain (`openBrowserPage`) | Removes the hook location and file; your own hook locations are kept |
 
-Other commands: **Edge Browser: Open Edge (start / open URL)**, **Edge Browser: Show Edge connection status**, and
-**Enable / Disable** (explicit versions of the toggle). Settings: `edgeBrowser.mode` (`launch` / `extension` / `attach`),
-`edgeBrowser.port`, `edgeBrowser.profileDirectory`, `edgeBrowser.userDataDir`, `edgeBrowser.edgePath`,
-`edgeBrowser.headless`, `edgeBrowser.allowAttach`.
+### Choose the profile and window mode
+
+| Command (Command Palette → "Edge Browser: …") | What it does |
+|---|---|
+| **Select Edge profile…** | Pick what Copilot drives: the **dedicated edge-mcp profile** (default) or **one of your real Edge profiles** (listed by name/email). A real profile means its open tabs and signed-in sessions, through the Playwright Extension; the command tells you whether the extension is installed in each profile and offers to open its install page in that profile. |
+| **Show / hide the Edge window** | Dedicated profile only. Default: **no window** (see below). Offers to restart Edge so the change applies at once. |
+| Open Edge (start / open URL), Show Edge connection status, Enable / Disable | Helpers; Enable/Disable are explicit versions of the toggle. |
+
+Settings: `edgeBrowser.mode`, `edgeBrowser.profileDirectory`, `edgeBrowser.showWindow`, `edgeBrowser.port`,
+`edgeBrowser.userDataDir`, `edgeBrowser.edgePath`, `edgeBrowser.allowAttach` (the first three are set by the commands above).
+
+**Why the default is "no window":** a visible Edge window takes keyboard focus when it starts and whenever Copilot opens or
+switches tabs (measured: launch, `browser_tabs new/select` steal focus; snapshot, click, type, screenshot and navigate do not; the mouse
+pointer is never moved). Your typing then lands in Edge. Without a window (headless) nothing can touch your input. Turn the window on
+when you want to watch, or to log in (MFA/SSO) once in the dedicated profile; logins persist.
 
 After turning it ON, VS Code may ask you to trust/start the "Microsoft Edge" MCP server (**MCP: List Servers**); then in
 Agent mode ask e.g. *"Open http://localhost:3000 in Edge, inspect the page, click through it and report console errors."*
@@ -127,15 +138,19 @@ Server logs: **MCP: List Servers → edge → Show Output**.
 Why not attach to the default profile? Chromium/Edge (≥ 136) refuse `--remote-debugging-port` on the default user
 data directory precisely to protect signed-in sessions. For your real profile use `extension` mode.
 
-**Extension mode setup**
+**Using one of your real profiles (extension mode)**
 
-1. Install the *Playwright Extension* in Edge (Chrome Web Store link above; Edge can install from it).
-2. `node bin/edge-mcp.mjs setup --mode extension`. To use a profile other than the last-used one, add
-   `"--profile-directory", "Profile 1"` to the `edge` server's `args` in `.vscode/mcp.json`.
-3. On the first browser call Edge opens a connect page: choose a tab and click **Allow & select**.
+1. Run **Edge Browser: Select Edge profile…** and pick the profile. (CLI: `node bin/edge-mcp.mjs profiles` lists them.)
+2. If it says the *Playwright Extension* is not installed in that profile, accept "Open install page in Edge", install it
+   from the Chrome Web Store page (Edge asks to allow extensions from other stores), and you are done. Without it, browser calls
+   fail immediately with these instructions (before, they waited forever).
+3. On the first browser call Edge opens a *Playwright Extension* tab: choose the tab to share and click **Allow & select**.
+   That is the one moment focus moves to Edge. If you do not approve within 25 s the call returns a message telling you what
+   to do instead of blocking; approve, then ask again.
 
-Setting `PLAYWRIGHT_MCP_EXTENSION_TOKEN` (shown on that dialog) skips the dialog. It weakens the authorization step,
-so it is off by default.
+Notes: Playwright's extension can switch tabs in your real window (`browser_tabs select` brings it to the front), so this mode
+is intrusive by nature; use the dedicated profile for unattended work. Setting `PLAYWRIGHT_MCP_EXTENSION_TOKEN` (shown on the
+dialog) skips the approval, which weakens the authorization step, so it is off by default.
 
 ## 4. What happens to the integrated browser
 
@@ -258,6 +273,26 @@ All Playwright MCP tools — `browser_navigate`, `browser_snapshot` (accessibili
 `browser_network_requests`, `browser_evaluate`, `browser_tabs` (list/new/select/close), … — plus `edge_status` and
 `edge_connect`.
 
+Added by edge-mcp because the wrapped server lacks them: `browser_reload`, `browser_navigate_forward`.
+
+### Compared with VS Code's integrated browser tools (1.146)
+
+| Integrated browser tool | Edge equivalent |
+|---|---|
+| `open_browser_page`, `navigate_page` (url) | `browser_navigate`, `browser_tabs` (new) |
+| `navigate_page` back / forward / reload | `browser_navigate_back`, `browser_navigate_forward`, `browser_reload` |
+| `read_page` | `browser_snapshot` (+ `browser_find`) |
+| `screenshot_page` | `browser_take_screenshot` |
+| `click_element`, `hover_element`, `drag_element` | `browser_click`, `browser_hover`, `browser_drag` |
+| `type_in_page` (text / key / submit) | `browser_type`, `browser_press_key`, `browser_fill_form` |
+| `handle_dialog` | `browser_handle_dialog` |
+| `run_playwright_code` | `browser_run_code_unsafe`, `browser_evaluate` |
+| – | extras: console and network (`browser_console_messages`, `browser_network_requests`), `browser_select_option`, `browser_file_upload`, `browser_wait_for`, `browser_resize`, `browser_emulate_media`, `browser_tabs` close/select |
+
+Not available for Edge: the integrated browser's UI features ("share page with agent", "Add element/screenshot to Chat").
+Coordinate-based mouse, PDF and tracing/video tools exist in Playwright MCP behind `--caps vision,pdf,devtools`
+(pass them after `--`); they are off by default to keep the tool list small.
+
 Connection management: Edge is launched lazily on the first browser call. If you close Edge or it crashes, the next
 call relaunches it and reconnects transparently. Failures return explicit messages (Edge not found, endpoint not
 authorized, port busy, …).
@@ -278,7 +313,8 @@ edge-mcp doctor
 | `--user-data-dir` | `EDGE_MCP_USER_DATA_DIR` | dedicated profile directory |
 | `--profile-directory` | `EDGE_MCP_PROFILE_DIRECTORY` | Edge profile name (extension mode / inside the user data dir) |
 | `--edge-path` | `EDGE_PATH` | `msedge` executable (auto-detected otherwise) |
-| `--headless` | `EDGE_MCP_HEADLESS=1` | run Edge headless (CI) |
+| `--headless` | `EDGE_MCP_HEADLESS=1` | run Edge without a window (the VS Code extension passes this unless `edgeBrowser.showWindow` is on) |
+| `--call-timeout` | `EDGE_MCP_CALL_TIMEOUT` | seconds to wait for a browser call before explaining instead of blocking (default 120, 0 = never) |
 | `--allow-attach` | `EDGE_MCP_ALLOW_ATTACH=1` | authorize attaching to an Edge edge-mcp did not launch |
 | `--no-launch` | `EDGE_MCP_NO_LAUNCH=1` | never start Edge, only connect |
 | `--start-url` | | page opened when Edge is launched |
@@ -292,7 +328,7 @@ Extra Playwright MCP options go after `--` in the server args, for example
   never set, so web pages cannot talk to it.
 * `launch` mode only touches the dedicated profile. An Edge on the port that edge-mcp did not launch (checked against
   a recorded browser id) is refused unless you opt in with `--allow-attach`; its tabs are not listed before that.
-* `extension` mode requires an explicit approval dialog in Edge for each session.
+* `extension` mode requires an explicit approval dialog in Edge for each session. Chromium blocks `--remote-debugging-port` on the default profile on purpose; this tool does not work around that. (Edge 155 also has an opt-in "Allow remote debugging for this browser instance" switch at `edge://inspect/#remote-debugging`; I could not verify it works with Playwright MCP, so it is not used.)
 * VS Code's normal per-tool confirmation dialogs apply to every browser tool call.
 * WSL: Windows Edge listens on Windows loopback only, which WSL2 cannot reach. edge-mcp opens an ephemeral
   `127.0.0.1` listener inside WSL and pipes each connection over stdio through `powershell.exe` to Windows loopback.
@@ -326,15 +362,24 @@ session, so confirm that `openBrowserPage` is denied in yours.
 
 ## 11. Troubleshooting
 
-* Run `node bin/edge-mcp.mjs doctor` first.
-* **"Edge was started but its debug endpoint never came up"** — Edge was already running with this profile without a
-  debug port. Close that Edge (or use another `--user-data-dir`).
-* **"…not the dedicated edge-mcp profile … Refusing to attach"** — something else owns the port. Pick another
-  `--port`, or opt in with `--allow-attach` if that is intended.
-* **Port in use** — pass `--port`.
-* **WSL** — `powershell.exe` must work (interop enabled; `[interop] enabled=true` in `/etc/wsl.conf`).
-* **Copilot still opens the integrated browser** — reload the window, check `.github/hooks/edge-only-browser.json`
-  exists and `workbench.browser.enableChatTools` is `false` in the workspace settings, and that the `edge` tools are
-  ticked in **Configure Tools**.
-* **Tools missing after an update** — `@playwright/mcp` is pinned in `package.json` because its 0.0.x releases change
-  tool schemas; bump it deliberately and re-run `npm test`.
+Run `node bin/edge-mcp.mjs doctor` first; server logs: **MCP: List Servers → Microsoft Edge → Show Output**.
+
+Things that used to look like "stuck, waiting for something", and what happens now (each was reproduced):
+
+| Cause | Now |
+|---|---|
+| Extension mode, Playwright Extension not installed in the profile: the call blocked forever | Fails at once with install steps |
+| Extension mode, waiting for you to click *Allow & select* | After 25 s the call returns what to click; approve and retry |
+| Edge already open on the dedicated profile without a debug port (22 s wait, then error) | Reported within ~3 s: close that Edge window or pick another profile |
+| Window minimized: screenshots time out after 5 s | The window is restored and the screenshot retried once |
+| Edge closed or crashed between calls | The call is repaired and retried once |
+| Slow `powershell.exe` tunnel probe before every call (WSL; ~0.5 s, more under load) | Readiness is cached for 10 s |
+| A JavaScript `alert()` is open | Not a hang: tools answer "modal state"; call `browser_handle_dialog` |
+| Any other call that never answers | After `--call-timeout` (120 s) the model gets an explanation |
+
+Other messages:
+* **"…not the dedicated edge-mcp profile … Refusing to attach"**: something else owns the port. Pick another `edgeBrowser.port`, or opt in with `--allow-attach` if intended.
+* **WSL**: `powershell.exe` must work (`[interop] enabled=true` in `/etc/wsl.conf`).
+* **Copilot still opens the integrated browser**: reload the window, check the toggle says `Edge: ON`, that the `edge` tools are ticked in **Configure Tools**, and that no workspace setting overrides `workbench.browser.enableChatTools`. Tools are loaded per chat session, so start a new chat after toggling.
+* **A console error from `chrome-extension://…/injector.js` ("Permissions policy violation")** comes from a component extension Edge ships in fresh profiles, not from your app.
+* **Tools missing after an update**: `@playwright/mcp` is pinned in `package.json` because its 0.0.x releases change tool schemas; bump it deliberately and re-run `npm test`.

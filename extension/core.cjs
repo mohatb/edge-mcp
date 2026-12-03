@@ -25,11 +25,12 @@ function serverArgs(root, cfg) {
   const mode = cfg.get('mode', 'launch');
   if (mode !== 'launch') args.push('--mode', mode);
   args.push('--port', String(cfg.get('port', 9222)));
+  // Extension mode always uses Edge's real user data dir; a custom one only applies to the dedicated profile.
   for (const [key, flag] of [['profileDirectory', '--profile-directory'], ['userDataDir', '--user-data-dir'], ['edgePath', '--edge-path']]) {
     const v = cfg.get(key, '');
-    if (v) args.push(flag, v);
+    if (v && !(key === 'userDataDir' && mode === 'extension')) args.push(flag, v);
   }
-  if (cfg.get('headless', false)) args.push('--headless');
+  if (!cfg.get('showWindow', false)) args.push('--headless');
   if (cfg.get('allowAttach', false)) args.push('--allow-attach');
   return args;
 }
@@ -154,6 +155,64 @@ class EdgeToggle {
       this.writeHookFile();
     } catch (e) {
       this.log(`hook refresh failed: ${e.message}`);
+    }
+  }
+
+  platformModule() {
+    return import(pathToFileURL(path.join(this.root, 'src', 'platform.mjs')).href);
+  }
+
+  /** Real Edge profiles with whether the Playwright extension is installed in each. */
+  async listProfiles() {
+    const p = await this.platformModule();
+    const edgePath = p.findEdge(this.config('edgeBrowser').get('edgePath', '') || undefined);
+    if (!edgePath) return { error: 'Microsoft Edge was not found. Install Edge or set edgeBrowser.edgePath.' };
+    const dataDir = p.realEdgeDataDir(edgePath);
+    const profiles = dataDir ? p.listEdgeProfiles(dataDir).map(x => ({ ...x, extensionInstalled: p.hasPlaywrightExtension(dataDir, x.dir) })) : [];
+    return { edgePath, dataDir, profiles, extensionUrl: p.PLAYWRIGHT_EXTENSION_URL };
+  }
+
+  /** Current choice: undefined profile means the dedicated edge-mcp profile. */
+  selection() {
+    const cfg = this.config('edgeBrowser');
+    return cfg.get('mode', 'launch') === 'extension' ? { profile: cfg.get('profileDirectory', '') || '' } : { profile: undefined };
+  }
+
+  async useDedicatedProfile() {
+    const cfg = this.config('edgeBrowser');
+    await cfg.update('mode', 'launch', this.vscode.ConfigurationTarget.Global);
+    await cfg.update('profileDirectory', undefined, this.vscode.ConfigurationTarget.Global);
+    this.emitter.fire();
+  }
+
+  /** Use one of the user's real Edge profiles (its tabs and logins) through the Playwright extension. */
+  async useRealProfile(dir) {
+    const cfg = this.config('edgeBrowser');
+    await cfg.update('mode', 'extension', this.vscode.ConfigurationTarget.Global);
+    await cfg.update('profileDirectory', dir, this.vscode.ConfigurationTarget.Global);
+    this.emitter.fire();
+  }
+
+  /** Open the extension's store page in the chosen profile so the user can install it (a real window: focus moves there by design). */
+  async openExtensionInstallPage(dir) {
+    const { edgePath, extensionUrl } = await this.listProfiles();
+    const child = require('node:child_process').spawn(edgePath, [`--profile-directory=${dir}`, extensionUrl], { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+  }
+
+  async setShowWindow(show) {
+    await this.config('edgeBrowser').update('showWindow', show, this.vscode.ConfigurationTarget.Global);
+    this.emitter.fire();
+  }
+
+  /** Close the Edge that edge-mcp launched so the next call starts it with the current window setting. */
+  async restartEdge() {
+    const session = await this.session();
+    try {
+      return await session.closeBrowser();
+    } finally {
+      session.close();
     }
   }
 
