@@ -1,13 +1,14 @@
-import { test, describe, beforeEach, afterEach } from 'node:test';
+import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
 import { root, tempDir } from './helpers.mjs';
 
 const require = createRequire(import.meta.url);
-const { EdgeToggle, MANAGED_SETTINGS, HOOKS_SETTING, HOOK_FILE, HOOKS_DIR_SETTING_VALUE } = require('../extension/core.cjs');
+const { EdgeToggle, MANAGED_SETTINGS, HOOKS_SETTING, HOOKS_DIR_SETTING_VALUE } = require('../extension/core.cjs');
 
 const DEFAULT_HOOKS = { '.github/hooks': true, '~/.copilot/hooks': true };
 const DEFAULTS = { 'edgeBrowser.port': 9222, 'edgeBrowser.mode': 'launch' };
@@ -46,22 +47,16 @@ function fakeContext() {
 }
 
 describe('Edge toggle extension core', () => {
-  beforeEach(() => {
-    // HOOKS_DIR is computed from os.homedir() at require time, so only check the real file's content, then clean it.
-    fs.rmSync(path.dirname(HOOK_FILE), { recursive: true, force: true });
-  });
-  afterEach(() => fs.rmSync(path.dirname(HOOK_FILE), { recursive: true, force: true }));
-
   test('enable: sets settings, installs the hook, registers the Edge MCP server', async () => {
     const f = fakeVscode();
-    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root });
+    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root, home: tempDir('home') });
     assert.deepEqual(t.mcpDefinitions(), [], 'no MCP server while off');
     const warnings = await t.enable();
     assert.deepEqual(warnings, []);
     for (const [k, v] of Object.entries(MANAGED_SETTINGS)) assert.equal(f.global[k], v);
     assert.equal(f.global[HOOKS_SETTING][HOOKS_DIR_SETTING_VALUE], true);
     assert.equal(f.global[HOOKS_SETTING]['.github/hooks'], true, 'default hook locations must be preserved');
-    const hook = JSON.parse(fs.readFileSync(HOOK_FILE, 'utf8'));
+    const hook = JSON.parse(fs.readFileSync(t.paths.localFile, 'utf8'));
     assert.match(hook.hooks.PreToolUse[0].command, /block-integrated-browser\.mjs/);
     const [def] = t.mcpDefinitions();
     assert.equal(def.command, 'node');
@@ -70,9 +65,59 @@ describe('Edge toggle extension core', () => {
     assert.ok(def.args.includes('--headless'), 'background (no window) is the default so Edge cannot take keyboard focus');
   });
 
+  test('enable installs a Copilot-harness hook that really blocks the integrated browser (and nothing else), without needing node', async () => {
+    const t = new EdgeToggle({ vscode: fakeVscode().vscode, context: fakeContext(), root, home: tempDir('home') });
+    await t.enable();
+    const cfg = JSON.parse(fs.readFileSync(t.paths.copilotJson, 'utf8'));
+    assert.equal(cfg.version, 1);
+    const entry = cfg.hooks.preToolUse[0];
+    assert.equal(entry.type, 'command');
+    assert.ok(entry.bash.includes(t.paths.copilotSh) && entry.powershell.includes(t.paths.copilotPs1), 'absolute paths into the hooks dir, not into the extension folder');
+    assert.ok(!entry.bash.includes(root), 'must survive the extension being updated or uninstalled');
+    // run exactly what the harness runs, in an empty environment (no PATH entry for node)
+    const run = toolName => {
+      const r = spawnSync('/bin/bash', ['-c', entry.bash.replace(/^bash /, '/bin/bash ')], { input: JSON.stringify({ toolName, toolArgs: '{}' }), env: { HOME: t.paths.copilotDir }, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout);
+    };
+    for (const name of ['openBrowserPage', 'readPage', 'runPlaywrightCode']) {
+      const d = run(name);
+      assert.equal(d.permissionDecision, 'deny', name);
+      assert.match(d.permissionDecisionReason, /browser_navigate/);
+    }
+    for (const name of ['browser_navigate', 'Microsoft-Edge-browser_handle_dialog', 'bash', 'edge_status']) assert.deepEqual(run(name), {}, `${name} must be left alone`);
+  });
+
+  test('refresh rewrites the hooks for a new install location; disable removes only what we created', async () => {
+    const home = tempDir('home');
+    const t = new EdgeToggle({ vscode: fakeVscode().vscode, context: fakeContext(), root, home });
+    fs.mkdirSync(t.paths.copilotDir, { recursive: true });
+    fs.writeFileSync(path.join(t.paths.copilotDir, 'mine.json'), '{"version":1,"hooks":{}}');
+    await t.enable();
+    fs.rmSync(t.paths.copilotSh);
+    t.refresh();
+    assert.ok(fs.existsSync(t.paths.copilotSh), 'refresh restores a deleted script');
+    await t.disable();
+    assert.ok(!fs.existsSync(t.paths.copilotJson));
+    assert.ok(fs.existsSync(path.join(t.paths.copilotDir, 'mine.json')), "the user's own hook file is untouched");
+  });
+
+  test('disable tells the user when their own setting keeps the integrated browser tools off', async () => {
+    const f = fakeVscode({ 'workbench.browser.enableChatTools': false });
+    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root, home: tempDir('home') });
+    await t.enable();
+    const warnings = await t.disable();
+    assert.equal(f.global['workbench.browser.enableChatTools'], false);
+    assert.match(warnings.join(' '), /already false before you turned Edge on/);
+    const g = fakeVscode();
+    const t2 = new EdgeToggle({ vscode: g.vscode, context: fakeContext(), root, home: tempDir('home') });
+    await t2.enable();
+    assert.deepEqual(await t2.disable(), [], 'no warning when it was not the user\'s own setting');
+  });
+
   test('disable restores the previous values exactly (including "unset")', async () => {
     const f = fakeVscode({ 'workbench.browser.enableChatTools': true, 'workbench.externalBrowser': 'chrome', 'editor.tabSize': 4 });
-    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root });
+    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root, home: tempDir('home') });
     await t.enable();
     await t.enable(); // idempotent: must not overwrite the saved originals with our own values
     await t.disable();
@@ -81,13 +126,14 @@ describe('Edge toggle extension core', () => {
     assert.ok(!('workbench.browser.openLocalhostLinks' in f.global), 'a setting that was unset must be unset again');
     assert.ok(!(HOOKS_SETTING in f.global), 'hook locations back to defaults');
     assert.equal(f.global['editor.tabSize'], 4);
-    assert.ok(!fs.existsSync(HOOK_FILE));
+    assert.ok(!fs.existsSync(t.paths.localFile));
+    assert.ok(!fs.existsSync(t.paths.copilotJson) && !fs.existsSync(t.paths.copilotSh) && !fs.existsSync(t.paths.copilotDir), 'the Copilot hook and the hooks dir we created are gone');
     assert.deepEqual(t.mcpDefinitions(), []);
   });
 
   test('disable keeps hook locations the user added themselves', async () => {
     const f = fakeVscode({ [HOOKS_SETTING]: { '.github/hooks': true, 'my/hooks': true } });
-    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root });
+    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root, home: tempDir('home') });
     await t.enable();
     await t.disable();
     assert.deepEqual(f.global[HOOKS_SETTING], { '.github/hooks': true, 'my/hooks': true });
@@ -96,7 +142,7 @@ describe('Edge toggle extension core', () => {
   test('toggle flips state, fires change events, and warns about workspace overrides', async () => {
     const f = fakeVscode();
     f.workspace['workbench.browser.enableChatTools'] = true;
-    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root });
+    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root, home: tempDir('home') });
     let fired = 0;
     t.onDidChange(() => fired++);
     const w = await t.toggle();
@@ -109,15 +155,15 @@ describe('Edge toggle extension core', () => {
 
   test('server args follow the extension settings', async () => {
     const f = fakeVscode({ 'edgeBrowser.mode': 'extension', 'edgeBrowser.port': 9444, 'edgeBrowser.profileDirectory': 'Profile 1', 'edgeBrowser.userDataDir': '/custom' });
-    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root });
+    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root, home: tempDir('home') });
     assert.deepEqual(t.serverArgs().slice(1), ['--mode', 'extension', '--port', '9444', '--profile-directory', 'Profile 1', '--headless'], 'extension mode must ignore a custom user data dir');
     const shown = fakeVscode({ 'edgeBrowser.showWindow': true });
-    assert.ok(!new EdgeToggle({ vscode: shown.vscode, context: fakeContext(), root }).serverArgs().includes('--headless'));
+    assert.ok(!new EdgeToggle({ vscode: shown.vscode, context: fakeContext(), root, home: tempDir('home') }).serverArgs().includes('--headless'));
   });
 
   test('status bar profile label reflects the dedicated profile, a real profile, and a missing extension', async () => {
     const f = fakeVscode();
-    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root });
+    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root, home: tempDir('home') });
     t.listProfiles = async () => ({ profiles: [{ dir: 'Default', name: 'Work', user: 'a@x.com', lastUsed: true, extensionInstalled: false }, { dir: 'Profile 1', name: 'Personal', lastUsed: false, extensionInstalled: true }] });
     assert.equal((await t.profileLabel()).text, 'Dedicated (background)');
     await t.useRealProfile('Profile 1');
@@ -130,7 +176,7 @@ describe('Edge toggle extension core', () => {
 
   test('profile selection switches between the dedicated profile and a real one', async () => {
     const f = fakeVscode();
-    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root });
+    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root, home: tempDir('home') });
     let fired = 0;
     t.onDidChange(() => fired++);
     assert.equal(t.selection().profile, undefined);

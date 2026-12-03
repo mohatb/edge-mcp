@@ -24,6 +24,9 @@ export function edgeArgs({ port, userDataDir, profileDirectory, headless, extra 
     `--user-data-dir=${userDataDir}`,
     '--no-first-run',
     '--no-default-browser-check',
+    // The dedicated profile needs no extensions; Edge's built-in ones log a "Permissions policy violation" on every page,
+    // which inflates the "Console: N errors" counter Copilot sees after each call.
+    '--disable-extensions',
     // Without these a minimized or covered window is throttled and screenshots/clicks time out.
     '--disable-backgrounding-occluded-windows',
     '--disable-renderer-backgrounding',

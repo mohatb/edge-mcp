@@ -63,7 +63,9 @@ export class EdgeSession {
   /** CLI args for @playwright/mcp for the configured mode. */
   playwrightArgs() {
     const { mode, profileDirectory, passthrough } = this.cfg;
-    const args = ['--browser', 'msedge'];
+    // Screenshots, snapshots and logs go to a cache dir, not into whatever project is open in VS Code.
+    const outputDir = path.join(path.dirname(stateFile()), 'output');
+    const args = ['--browser', 'msedge', '--output-dir', outputDir, '--output-max-size', String(200 * 1024 * 1024), '--file-paths', 'absolute'];
     if (mode === 'extension') {
       args.push('--extension');
       if (this.edgePath) args.push('--executable-path', this.edgePath);

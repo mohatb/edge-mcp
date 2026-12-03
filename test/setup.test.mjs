@@ -33,7 +33,10 @@ describe('setup', () => {
     for (const [k, v] of Object.entries(VSCODE_SETTINGS)) assert.equal(settings[k], v);
     assert.equal(settings['workbench.browser.enableChatTools'], false);
     assert.equal(settings['workbench.externalBrowser'], 'edge');
-    assert.ok(fs.existsSync(path.join(dir, '.github/hooks/edge-only-browser.json')));
+    const hook = JSON.parse(fs.readFileSync(path.join(dir, '.github/hooks/edge-only-browser.json'), 'utf8'));
+    assert.equal(hook.version, 1);
+    assert.match(hook.hooks.preToolUse[0].bash, /edge-mcp-block-integrated-browser\.sh/);
+    assert.ok(fs.existsSync(JSON.parse(hook.hooks.preToolUse[0].bash.replace(/^bash /, ''))), 'the hook points at a script that exists');
     const instr = fs.readFileSync(path.join(dir, '.github/copilot-instructions.md'), 'utf8');
     assert.equal(instr.split('edge-mcp:start').length, 2, 'instructions block must not be duplicated');
   });

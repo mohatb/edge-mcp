@@ -12,8 +12,21 @@ const MANAGED_SETTINGS = {
 };
 const HOOKS_SETTING = 'chat.hookFilesLocations';
 const HOOKS_DIR_SETTING_VALUE = '~/.edge-mcp/hooks'; // this setting only accepts home-relative or workspace-relative paths
-const HOOKS_DIR = path.join(os.homedir(), '.edge-mcp', 'hooks');
-const HOOK_FILE = path.join(HOOKS_DIR, 'edge-only-browser.json');
+const COPILOT_HOOK_BASE = 'edge-mcp-block-integrated-browser';
+
+/** Where hook files go. `home` is injectable so tests never touch the real ~/.edge-mcp or ~/.copilot. */
+function hookPaths({ home, copilotHome }) {
+  const localDir = path.join(home, '.edge-mcp', 'hooks'); // Local harness (deprecated), read through chat.hookFilesLocations
+  const copilotDir = path.join(copilotHome, 'hooks'); // Copilot harness (the default one), read automatically
+  return {
+    localDir,
+    localFile: path.join(localDir, 'edge-only-browser.json'),
+    copilotDir,
+    copilotJson: path.join(copilotDir, `${COPILOT_HOOK_BASE}.json`),
+    copilotSh: path.join(copilotDir, `${COPILOT_HOOK_BASE}.sh`),
+    copilotPs1: path.join(copilotDir, `${COPILOT_HOOK_BASE}.ps1`),
+  };
+}
 const STATE_ENABLED = 'edgeBrowser.enabled';
 const STATE_SAVED = 'edgeBrowser.savedSettings';
 
@@ -36,7 +49,9 @@ function serverArgs(root, cfg) {
 }
 
 class EdgeToggle {
-  constructor({ vscode, context, root, log = () => {} }) {
+  constructor({ vscode, context, root, log = () => {}, home, copilotHome }) {
+    const base = home ?? os.homedir();
+    this.paths = hookPaths({ home: base, copilotHome: copilotHome ?? (home ? path.join(home, '.copilot') : process.env.COPILOT_HOME || path.join(base, '.copilot')) });
     this.vscode = vscode;
     this.state = context.globalState;
     this.root = root;
@@ -65,10 +80,48 @@ class EdgeToggle {
     return [new this.vscode.McpStdioServerDefinition('Microsoft Edge', 'node', args, {}, version)];
   }
 
+  /** Hook for the Local harness (Claude-style format; only read through chat.hookFilesLocations). */
   writeHookFile() {
     const hookScript = path.join(this.root, 'src', 'hook', 'block-integrated-browser.mjs');
-    fs.mkdirSync(HOOKS_DIR, { recursive: true });
-    fs.writeFileSync(HOOK_FILE, JSON.stringify({ hooks: { PreToolUse: [{ type: 'command', command: `node ${JSON.stringify(hookScript)}`, timeout: 10 }] } }, null, 2) + '\n');
+    fs.mkdirSync(this.paths.localDir, { recursive: true });
+    fs.writeFileSync(this.paths.localFile, JSON.stringify({ hooks: { PreToolUse: [{ type: 'command', command: `node ${JSON.stringify(hookScript)}`, timeout: 10 }] } }, null, 2) + '\n');
+  }
+
+  /**
+   * Hook for the Copilot harness (the default one, shared with Copilot CLI): ~/.copilot/hooks/*.json, "preToolUse".
+   * The scripts are copied next to the JSON so the hook does not depend on the extension's install path (it changes on every update)
+   * and needs no node: a hook that fails to start makes Copilot deny every tool call.
+   */
+  writeCopilotHook() {
+    const { copilotDir, copilotJson, copilotSh, copilotPs1 } = this.paths;
+    const src = path.join(this.root, 'src', 'hook', 'copilot');
+    fs.mkdirSync(copilotDir, { recursive: true });
+    fs.copyFileSync(path.join(src, `${COPILOT_HOOK_BASE}.sh`), copilotSh);
+    fs.chmodSync(copilotSh, 0o755);
+    fs.copyFileSync(path.join(src, `${COPILOT_HOOK_BASE}.ps1`), copilotPs1);
+    const hook = {
+      version: 1,
+      hooks: {
+        preToolUse: [
+          {
+            type: 'command',
+            bash: `bash ${JSON.stringify(copilotSh)}`,
+            powershell: `powershell -NoProfile -ExecutionPolicy Bypass -File ${JSON.stringify(copilotPs1)}`,
+            timeoutSec: 10,
+          },
+        ],
+      },
+    };
+    fs.writeFileSync(copilotJson, JSON.stringify(hook, null, 2) + '\n');
+  }
+
+  removeCopilotHook() {
+    for (const f of [this.paths.copilotJson, this.paths.copilotSh, this.paths.copilotPs1]) fs.rmSync(f, { force: true });
+    try {
+      fs.rmdirSync(this.paths.copilotDir); // only succeeds when it is empty, i.e. when we created it
+    } catch {
+      // other hooks live there
+    }
   }
 
   async setHookLocation(on) {
@@ -106,10 +159,15 @@ class EdgeToggle {
       }
     }
     try {
+      this.writeCopilotHook();
+    } catch (e) {
+      this.warnings.push(`Could not install the integrated-browser guard hook for the Copilot harness (${this.paths.copilotDir}): ${e.message}`);
+    }
+    try {
       this.writeHookFile();
       await this.setHookLocation(true);
     } catch (e) {
-      this.warnings.push(`Could not install the integrated-browser guard hook: ${e.message}`);
+      this.warnings.push(`Could not install the integrated-browser guard hook for the Local harness: ${e.message}`);
     }
     await this.state.update(STATE_ENABLED, true);
     this.emitter.fire();
@@ -133,10 +191,18 @@ class EdgeToggle {
       this.warnings.push(`Could not remove the hook location: ${e.message}`);
     }
     try {
-      fs.rmSync(HOOKS_DIR, { recursive: true, force: true });
-      fs.rmdirSync(path.dirname(HOOKS_DIR)); // only succeeds when nothing else lives there
+      this.removeCopilotHook();
+    } catch (e) {
+      this.warnings.push(`Could not remove the Copilot hook: ${e.message}`);
+    }
+    try {
+      fs.rmSync(this.paths.localDir, { recursive: true, force: true });
+      fs.rmdirSync(path.dirname(this.paths.localDir)); // only succeeds when nothing else lives there
     } catch {
       // directory not empty / already gone
+    }
+    if (saved['workbench.browser.enableChatTools'] === false) {
+      this.warnings.push('workbench.browser.enableChatTools was already false before you turned Edge on, so it is false again: Copilot still has no integrated-browser tools. Set it to true if you want them.');
     }
     await this.state.update(STATE_SAVED, undefined);
     await this.state.update(STATE_ENABLED, false);
@@ -148,13 +214,15 @@ class EdgeToggle {
     return this.enabled ? this.disable() : this.enable();
   }
 
-  /** Re-point the hook at the current extension install (the path changes on every update). */
+  /** Re-point the hooks at the current extension install (the path changes on every update). */
   refresh() {
     if (!this.enabled) return;
-    try {
-      this.writeHookFile();
-    } catch (e) {
-      this.log(`hook refresh failed: ${e.message}`);
+    for (const [what, write] of [['Copilot hook', () => this.writeCopilotHook()], ['Local hook', () => this.writeHookFile()]]) {
+      try {
+        write();
+      } catch (e) {
+        this.log(`${what} refresh failed: ${e.message}`);
+      }
     }
   }
 
@@ -264,4 +332,4 @@ class EdgeToggle {
   }
 }
 
-module.exports = { EdgeToggle, MANAGED_SETTINGS, HOOKS_SETTING, HOOKS_DIR, HOOK_FILE, HOOKS_DIR_SETTING_VALUE, serverArgs };
+module.exports = { EdgeToggle, MANAGED_SETTINGS, HOOKS_SETTING, HOOKS_DIR_SETTING_VALUE, COPILOT_HOOK_BASE, hookPaths, serverArgs };

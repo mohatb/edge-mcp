@@ -57,7 +57,8 @@ export function setup(cfg, log = console.log) {
   const dir = path.resolve(cfg.dir ?? process.cwd());
   const inPackage = dir === root;
   const bin = inPackage ? '${workspaceFolder}/bin/edge-mcp.mjs' : path.join(root, 'bin', 'edge-mcp.mjs');
-  const hookScript = inPackage ? './src/hook/block-integrated-browser.mjs' : path.join(root, 'src', 'hook', 'block-integrated-browser.mjs');
+  const hookDir = inPackage ? './src/hook/copilot' : path.join(root, 'src', 'hook', 'copilot');
+  const hookScript = ext => `${hookDir}/edge-mcp-block-integrated-browser.${ext}`.replace(/\\/g, '/');
   const serverArgs = [bin, ...(cfg.mode !== 'launch' ? ['--mode', cfg.mode] : []), ...(cfg.port !== 9222 ? ['--port', String(cfg.port)] : [])];
 
   const steps = [
@@ -66,7 +67,17 @@ export function setup(cfg, log = console.log) {
     }],
     ['.vscode/settings.json', data => Object.assign(data, VSCODE_SETTINGS)],
     ['.github/hooks/edge-only-browser.json', data => {
-      data.hooks = { ...data.hooks, PreToolUse: [{ type: 'command', command: `node ${JSON.stringify(hookScript)}`, timeout: 10 }] };
+      // Copilot harness format (what VS Code's agent sessions read). Plain shell scripts: a hook that cannot start makes Copilot deny every tool call.
+      data.version = 1;
+      data.hooks = {
+        ...data.hooks,
+        preToolUse: [{
+          type: 'command',
+          bash: `bash ${JSON.stringify(hookScript('sh'))}`,
+          powershell: `powershell -NoProfile -ExecutionPolicy Bypass -File ${JSON.stringify(hookScript('ps1'))}`,
+          timeoutSec: 10,
+        }],
+      };
     }],
   ];
   for (const [rel, mutate] of steps) {

@@ -11,6 +11,16 @@ export function instructionsFor(cfg) {
 The browser here is the user's own Edge window and they are working in other windows meanwhile: do NOT call browser_tabs with action "select" unless it is really necessary, because it brings that window to the front and takes their keyboard focus. Prefer browser_tabs "new" (silent) and work in the current tab.`;
 }
 
+const HINTS = {
+  browser_navigate: "Open a URL in Microsoft Edge. Use this instead of VS Code's integrated browser (openBrowserPage).",
+  browser_tabs: 'Microsoft Edge tabs: list, open, close or select. Use this instead of the integrated browser.',
+};
+
+/** Make the Edge entry points win over the integrated browser's `openBrowserPage` when the model picks a tool (server instructions are not shown by every client). */
+export function patchPlaywrightTools(tools) {
+  for (const t of tools) if (HINTS[t.name]) t.description = `${HINTS[t.name]} ${t.description ?? ''}`.trim();
+}
+
 export const OWN_TOOLS = [
   {
     name: 'edge_status',

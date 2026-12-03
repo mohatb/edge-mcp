@@ -33,7 +33,7 @@ What the toggle does (all user-level, so it applies to every workspace; nothing 
 |---|---|
 | Registers the **Microsoft Edge** MCP server with VS Code (no `mcp.json` needed) | Unregisters it |
 | `workbench.browser.enableChatTools=false`, `workbench.browser.openLocalhostLinks=false`, `workbench.externalBrowser="edge"` (previous values are saved) | Restores those three settings to exactly what they were (or unsets them) |
-| Adds `~/.edge-mcp/hooks` to `chat.hookFilesLocations`: a hook that denies the integrated-browser tools that remain (`openBrowserPage`) | Removes the hook location and file; your own hook locations are kept |
+| Installs a guard hook that denies the integrated-browser tools that remain (`openBrowserPage`): `~/.copilot/hooks/edge-mcp-block-integrated-browser.{json,sh,ps1}` for the **Copilot harness** (the default), plus `~/.edge-mcp/hooks` registered in `chat.hookFilesLocations` for the deprecated **Local harness** | Removes both; your own hook files and locations are kept |
 
 ### Choose the profile and window mode
 
@@ -106,11 +106,17 @@ Setup options: `--mode launch|attach|extension`, `--port <n>`. Re-running it is 
 Then **reload the VS Code window**.
 
 ### Why settings *and* a hook?
-Checked against VS Code 1.142: with `workbench.browser.enableChatTools=false` VS Code unregisters the
-read / click / type / screenshot / navigate tools, but it **keeps a URL-only `openBrowserPage` tool** that still opens
-the integrated browser. The hook denies that tool (and the others, in case the setting is overridden) with a message
-that points the model to the Edge tools. You can additionally untick the built-in **browser** tool set in the chat
-tool picker.
+With `workbench.browser.enableChatTools=false` VS Code unregisters the read / click / type / screenshot / navigate tools, but it
+**keeps a URL-only `openBrowserPage` tool** that still opens a page in the integrated browser (verified in VS Code 1.142 and 1.146).
+The hook denies that tool with a message that points the model to the Edge tools. Verified live: in a fresh Copilot session
+`openBrowserPage` returns *"Denied by preToolUse hook: … Use the Microsoft Edge tools instead"*; before the hook was in the
+Copilot format, the same call opened a page.
+
+Hooks are per harness. VS Code's agent sessions use the **Copilot harness**, which reads `~/.copilot/hooks/*.json`
+(`version: 1`, `preToolUse`, `toolName`) when a session **starts**: so turn the toggle on *before* starting a chat, or start a new
+chat afterwards. The deprecated Local harness reads `chat.hookFilesLocations` instead; the extension writes both.
+The hook is plain shell (no node): a hook command that fails to start makes Copilot deny *every* tool call.
+The Edge tools' descriptions also say to prefer them over the integrated browser, because not every client shows server instructions.
 
 ## 2. Use it from Copilot Chat
 
@@ -174,7 +180,8 @@ It is **not removed**, and only the workspace where you ran `setup` is affected 
 ### With the extension (recommended)
 
 Click **`Edge: ON`** in the status bar (or run **Edge Browser: Use the VS Code integrated browser (turn off)**).
-The three settings are restored to their previous values, the hook and the Edge MCP server are removed, and Copilot
+The three settings are restored to their previous values (if `workbench.browser.enableChatTools` was already `false` before you turned Edge on, it
+goes back to `false` and the toggle tells you, because then Copilot has no integrated-browser tools either), the hooks and the Edge MCP server are removed, and Copilot
 uses the integrated browser again. No reload needed; check with *"open http://localhost:3000 in the integrated browser"*.
 The toggle is global; to keep Edge on for some projects only, leave it ON and use Option B-style workspace overrides.
 
@@ -231,7 +238,8 @@ open and Copilot should be able to read the page. Run **Browser: Open Integrated
 
 If you uninstalled while ON and the settings were left behind: delete `workbench.browser.enableChatTools`,
 `workbench.browser.openLocalhostLinks` and `workbench.externalBrowser` from your user settings, remove
-`~/.edge-mcp/hooks` from `chat.hookFilesLocations`, and delete the `~/.edge-mcp` folder.
+`~/.edge-mcp/hooks` from `chat.hookFilesLocations`, delete the `~/.edge-mcp` folder, and delete
+`~/.copilot/hooks/edge-mcp-block-integrated-browser.json`, `.sh` and `.ps1`.
 
 ### Manual (`setup`) install
 
@@ -358,13 +366,20 @@ npm run package  # build the .vsix
 
 The end-to-end test starts the demo app, launches Edge through MCP, finds the console `TypeError` and the failing
 `POST /api/todo` (404), clicks through the UI, patches the source, reloads in Edge and verifies the fix; it then closes
-Edge and checks it reconnects, and covers multi-tab handling and the attach authorization. Other tests cover the hook,
-`setup`/`uninstall`, the extension's toggle logic (against a fake `vscode` API: settings saved/restored, hook installed/removed, MCP definition), config parsing and the loopback guarantees. The status-bar toggle was also exercised by hand-driving a real VS Code 1.142 web build (isolated profile) through Edge: ON/OFF via the status bar, hook location added/removed, the *Microsoft Edge* MCP server listed and started by VS Code (27 tools), and everything reverted on OFF. What was not tested is Copilot Chat itself calling the tools or the hook firing, because that needs a signed-in Copilot.
+Edge and checks it reconnects, and covers multi-tab handling, reload/forward, the attach authorization, the clean console,
+and that output goes to the cache folder. Other tests cover the proxy (watchdog, one-shot recovery, calls run one at a time),
+the hooks (the shell script is executed in an empty environment), `setup`/`uninstall`, profile detection, and the extension's toggle
+logic against a fake `vscode` API (with throwaway home folders, so tests never touch your real `~/.copilot`).
 
-Extension mode was verified manually (Playwright extension 0.4.0 in a throwaway Edge profile on WSL; connect dialog
-approved; navigation and snapshot of an existing tab worked). It is not in `npm test` because it needs the extension
-installed and a click in Edge. The hook was tested as a script; I did not verify it inside a live VS Code chat
-session, so confirm that `openBrowserPage` is denied in yours.
+Verified by hand on a real machine (Windows 11 + WSL2, VS Code 1.146, Edge 158), through the installed extension:
+open → inspect → click through → find both bugs → fix → reload → verify (`POST /api/todos → 201`); form fill/select/upload,
+hover, drag, key press, confirm dialog, wait, media emulation, resize, tabs, back/forward/reload; recovery after Edge was killed;
+no foreground-window change and no mouse movement over ~35 tool calls while another app was in use; the hook denying
+`openBrowserPage` in a fresh Copilot session.
+
+Extension mode was verified manually (Playwright extension 0.4.0 and 0.6.0 in throwaway Edge profiles on WSL; connect dialog
+approved; navigation, snapshot and tab use worked; focus behaviour measured). It is not in `npm test` because it needs the extension
+installed and a click in Edge.
 
 ## 11. Troubleshooting
 
@@ -382,10 +397,12 @@ Things that used to look like "stuck, waiting for something", and what happens n
 | Slow `powershell.exe` tunnel probe before every call (WSL; ~0.5 s, more under load) | Readiness is cached for 10 s |
 | A JavaScript `alert()` is open | Not a hang: tools answer "modal state"; call `browser_handle_dialog` |
 | Any other call that never answers | After `--call-timeout` (120 s) the model gets an explanation |
+| The model issued several tool calls at once (they all drive one page and mouse, so they interfered: a hover cancelled a drag) | Browser calls now run one at a time, in order |
 
 Other messages:
 * **"…not the dedicated edge-mcp profile … Refusing to attach"**: something else owns the port. Pick another `edgeBrowser.port`, or opt in with `--allow-attach` if intended.
 * **WSL**: `powershell.exe` must work (`[interop] enabled=true` in `/etc/wsl.conf`).
 * **Copilot still opens the integrated browser**: reload the window, check the toggle says `Edge: ON`, that the `edge` tools are ticked in **Configure Tools**, and that no workspace setting overrides `workbench.browser.enableChatTools`. Tools are loaded per chat session, so start a new chat after toggling.
-* **A console error from `chrome-extension://…/injector.js` ("Permissions policy violation")** comes from a component extension Edge ships in fresh profiles, not from your app.
+* **`Console: N errors` includes errors you did not cause?** The dedicated profile now launches with `--disable-extensions`, because Edge's built-in extensions logged a "Permissions policy violation" on every page. (Your own profile in extension mode is untouched.)
+* **Where do screenshots, snapshots and logs go?** To `~/.local/state/edge-mcp/output` (`%LOCALAPPDATA%\edge-mcp\output` on Windows), capped at 200 MB: not into your project. `browser_file_upload` only accepts files inside the open workspace folder (Playwright MCP's default sandbox).
 * **Tools missing after an update**: `@playwright/mcp` is pinned in `package.json` because its 0.0.x releases change tool schemas; bump it deliberately and re-run `npm test`.

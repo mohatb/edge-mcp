@@ -12,8 +12,9 @@ const refOf = (snapshot, re) => snapshot.match(re)?.[1];
 describe('Edge MCP end to end (demo app)', { skip }, () => {
   let server, appUrl, appDir, client;
   const state = tempDir('state');
+  const cwd = tempDir('cwd');
   const profile = testProfileDir('e2e');
-  const env = { XDG_STATE_HOME: state };
+  const env = { XDG_STATE_HOME: state, EDGE_MCP_CWD: cwd };
   const args = ['--port', String(PORT), '--headless', '--user-data-dir', profile];
 
   before(async () => {
@@ -71,6 +72,9 @@ describe('Edge MCP end to end (demo app)', { skip }, () => {
 
     const shot = await client.call('browser_take_screenshot');
     assert.ok(shot.content.some(c => c.type === 'image'), 'screenshot returned no image');
+    // Output goes to a cache dir, never into the project that happens to be the server's working directory.
+    assert.ok(fs.readdirSync(path.join(state, 'edge-mcp', 'output')).some(f => f.endsWith('.png')), 'screenshot saved in the cache dir');
+    assert.ok(!fs.existsSync(path.join(cwd, '.playwright-mcp')), 'nothing is written into the working directory');
   });
 
   test('edge_status now shows the connected Edge, its authorization and the open tab', async () => {
@@ -108,9 +112,8 @@ describe('Edge MCP end to end (demo app)', { skip }, () => {
     const appJs = path.join(appDir, 'app.js');
     fs.writeFileSync(appJs, fs.readFileSync(appJs, 'utf8').replace("'todo-count'", "'todo-counter'").replace("'/api/todo'", "'/api/todos'"));
     await client.call('browser_navigate', { url: appUrl });
-    // A component extension Edge ships in fresh profiles logs an unrelated "Permissions policy violation" now and then; only the app's own errors matter.
-    const errors = (await client.call('browser_console_messages', { level: 'error' })).text;
-    assert.doesNotMatch(errors, /TypeError|app\.js|localhost/);
+    // The dedicated profile runs without extensions, so Edge's built-in ones cannot add their own console errors.
+    assert.match((await client.call('browser_console_messages', { level: 'error' })).text, /Errors: 0/);
     const snap = (await client.call('browser_snapshot')).text;
     assert.match(snap, /Total: 1/);
     await client.call('browser_type', { target: refOf(snap, /textbox "New todo" \[ref=(\w+)\]/), text: 'buy milk' });

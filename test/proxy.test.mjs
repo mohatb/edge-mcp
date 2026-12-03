@@ -59,6 +59,24 @@ describe('proxy', () => {
     assert.match(r.text, /has been closed/);
   });
 
+  test('browser calls issued in parallel run one at a time, in order (they share one page, mouse and focus)', async () => {
+    const results = await Promise.all([h.call('stamp'), h.call('stamp'), h.call('stamp')]);
+    const spans = results.map(r => JSON.parse(r.text));
+    for (let i = 1; i < spans.length; i++) assert.ok(spans[i].start >= spans[i - 1].end, `call ${i + 1} started at ${spans[i].start} before call ${i} ended at ${spans[i - 1].end}`);
+  });
+
+  test('a hanging call does not wedge the queue', async () => {
+    const [hung, next] = await Promise.all([h.call('hang'), h.call('plain')]);
+    assert.match(hung.text, /WATCHDOG/);
+    assert.equal(next.text, 'ok');
+  });
+
+  test('the Edge entry points are described so the model prefers them over the integrated browser', async () => {
+    const tools = (await h.rpc('tools/list')).result.tools;
+    assert.match(tools.find(t => t.name === 'browser_navigate').description, /instead of VS Code's integrated browser/);
+    assert.equal(tools.find(t => t.name === 'fake_tool').description, 'Navigate to a URL', 'other tools are left alone');
+  });
+
   test('own composite tools can call the wrapped server', async () => {
     const tools = (await h.rpc('tools/list')).result.tools.map(t => t.name);
     assert.ok(tools.includes('composite') && tools.includes('fake_tool'));
