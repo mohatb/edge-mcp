@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INSTRUCTIONS } from './tools.mjs';
-import { defaultProfileDir, findEdge, isWSL, stateFile, windowsToWslPath } from './platform.mjs';
+import { findEdge } from './platform.mjs';
+import { dataDirs, purge } from './purge.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MARK_START = '<!-- edge-mcp:start -->';
@@ -160,22 +161,10 @@ export function uninstall(cfg, log = console.log) {
   for (const d of ['.vscode', path.join('.github', 'hooks'), '.github']) rmdirIfEmpty(path.join(dir, d));
 
   if (cfg.purge) {
-    const edgePath = findEdge(cfg.edgePath);
-    const profile = cfg.userDataDir ?? (edgePath ? defaultProfileDir(edgePath) : undefined);
-    const targets = [];
-    if (profile) {
-      const p = profile.includes('\\') && isWSL() ? windowsToWslPath(profile) : profile;
-      targets.push(path.dirname(p)); // .../edge-mcp (profile dir and any test profiles)
-    }
-    targets.push(path.dirname(stateFile()));
-    for (const t of targets) {
-      if (path.basename(t) !== 'edge-mcp') continue; // never delete anything we did not create
-      try {
-        fs.rmSync(t, { recursive: true, force: true });
-        log(`deleted ${t}`);
-      } catch (e) {
-        log(`could not delete ${t}: ${e.message}. Close the edge-mcp Edge window and retry.`);
-      }
+    for (const r of purge(dataDirs({ edgePath: findEdge(cfg.edgePath), userDataDir: cfg.userDataDir }))) {
+      if (r.status === 'deleted') log(`deleted ${r.dir}`);
+      else if (r.status === 'skipped') log(`left ${r.dir} alone (${r.reason})`);
+      else if (r.status === 'failed') log(`could not delete ${r.dir}: ${r.reason}. Close the edge-mcp Edge window and retry.`);
     }
   } else {
     log('Edge profile and launch state were kept. Re-run with --purge to delete them.');

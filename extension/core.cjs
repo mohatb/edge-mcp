@@ -175,6 +175,8 @@ class EdgeToggle {
   }
 
   async disable() {
+    // Already OFF: nothing of ours to undo. Running the restore anyway would unset settings the user may have changed themselves.
+    if (!this.enabled) return [];
     const cfg = this.config();
     this.warnings = [];
     const saved = this.state.get(STATE_SAVED) ?? {};
@@ -302,6 +304,22 @@ class EdgeToggle {
     } finally {
       session.close();
     }
+  }
+
+  /**
+   * Delete the dedicated Edge profile (browser data and logins) and the launch record / screenshot cache.
+   * Only folders named "edge-mcp" are touched; the user's own Edge profiles never are.
+   * `dirs` and `closeBrowser` are injectable so tests never touch the real data or a running Edge.
+   */
+  async deleteData({ dirs, closeBrowser } = {}) {
+    try {
+      await (closeBrowser ?? (() => this.restartEdge()))();
+    } catch (e) {
+      this.log(`not closing Edge before deleting its data: ${e.message}`); // e.g. an Edge we did not start
+    }
+    const purgeModule = await import(pathToFileURL(path.join(this.root, 'src', 'purge.mjs')).href);
+    const cfg = this.config('edgeBrowser');
+    return purgeModule.purge(dirs ?? purgeModule.dataDirs({ edgePath: cfg.get('edgePath', '') || undefined, userDataDir: cfg.get('userDataDir', '') || undefined }));
   }
 
   async session() {

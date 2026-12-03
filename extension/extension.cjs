@@ -74,13 +74,13 @@ function activate(context) {
         {
           label: '$(globe) Dedicated Edge profile (recommended)',
           description: current === undefined ? 'current' : '',
-          detail: 'Separate profile owned by edge-mcp. No extension needed. By default it runs without a window, so it never takes over your keyboard. Log in once and it stays logged in.',
+          detail: 'Its own profile, no setup. Runs in the background and never takes your keyboard.',
           pick: { kind: 'dedicated' },
         },
         ...profiles.map(p => ({
           label: `$(account) ${p.name}`,
           description: `${p.dir}${p.user ? ` · ${p.user}` : ''}${current === p.dir ? ' · current' : ''}`,
-          detail: `Your real profile: its open tabs and signed-in sessions. ${p.extensionInstalled ? 'Playwright Extension is installed; you approve each session in Edge.' : 'The Playwright Extension is NOT installed in it yet (the next step offers to open the install page).'}`,
+          detail: `Your tabs and logins. ${p.extensionInstalled ? 'Approve each session in Edge.' : 'Playwright Extension missing: install it first.'}`,
           pick: { kind: 'real', dir: p.dir, name: p.name, installed: p.extensionInstalled },
         })),
       ];
@@ -138,6 +138,38 @@ function activate(context) {
         output.show(true);
       } catch (e) {
         vscode.window.showErrorMessage(`Edge Browser: ${e.message}`);
+      }
+    }),
+    vscode.commands.registerCommand('edgeBrowser.uninstall', async () => {
+      const confirm = 'Remove everything';
+      const pick = await vscode.window.showWarningMessage(
+        'Remove Edge Browser for Copilot?',
+        {
+          modal: true,
+          detail: 'This turns Edge off (your VS Code settings are put back), closes the Edge it started, deletes its dedicated profile and the logins saved in it, and then uninstalls this extension.\n\nYour own Edge profiles are never touched.',
+        },
+        confirm,
+      );
+      if (pick !== confirm) return;
+      const problems = [];
+      try {
+        problems.push(...(await toggle.disable()));
+      } catch (e) {
+        problems.push(`Could not turn Edge off: ${e.message}`);
+      }
+      try {
+        for (const r of await toggle.deleteData()) {
+          log(`${r.status}: ${r.dir} (${r.what})${r.reason ? ` - ${r.reason}` : ''}`);
+          if (r.status === 'failed') problems.push(`Could not delete ${r.dir}: ${r.reason}`);
+        }
+      } catch (e) {
+        problems.push(`Could not delete the browser data: ${e.message}`);
+      }
+      if (problems.length) vscode.window.showWarningMessage(`Edge Browser cleanup finished with issues:\n${problems.join('\n')}`);
+      try {
+        await vscode.commands.executeCommand('workbench.extensions.uninstallExtension', context.extension?.id ?? 'edge-mcp.edge-mcp');
+      } catch (e) {
+        vscode.window.showInformationMessage('Cleanup is done. Now uninstall "Edge Browser for Copilot" in the Extensions view.');
       }
     }),
   );

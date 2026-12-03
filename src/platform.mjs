@@ -87,6 +87,8 @@ export function readablePath(p) {
 
 /** The user's real Edge "User Data" directory, as a path this process can read. */
 export function realEdgeDataDir(edgePath) {
+  // Escape hatch for Edge Beta/Dev/Canary or a portable Edge, and for tests: where to look for profiles.
+  if (process.env.EDGE_MCP_EDGE_USER_DATA_DIR) return readablePath(process.env.EDGE_MCP_EDGE_USER_DATA_DIR);
   if (edgeIsWindowsFromWSL(edgePath)) {
     const local = winEnv('LOCALAPPDATA');
     return local ? windowsToWslPath(`${local}\\Microsoft\\Edge\\User Data`) : undefined;

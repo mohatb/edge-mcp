@@ -4,6 +4,22 @@
   "description": "Use Microsoft Edge (instead of VS Code's integrated browser) from Copilot Chat via Playwright MCP",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mohatb/edge-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mohatb/edge-mcp/issues"
+  },
+  "homepage": "https://github.com/mohatb/edge-mcp#readme",
+  "keywords": [
+    "vscode",
+    "copilot",
+    "mcp",
+    "playwright",
+    "microsoft-edge",
+    "browser-automation"
+  ],
   "bin": {
     "edge-mcp": "bin/edge-mcp.mjs"
   },
@@ -15,7 +31,7 @@
     "start": "node bin/edge-mcp.mjs",
     "demo": "node demo/server.mjs",
     "test": "node --test --test-concurrency=1 \"test/*.test.mjs\"",
-    "package": "npx --yes @vscode/vsce package --allow-missing-repository --skip-license"
+    "package": "npx --yes @vscode/vsce package"
   },
   "dependencies": {
     "@playwright/mcp": "0.0.83"
@@ -68,6 +84,11 @@
       {
         "command": "edgeBrowser.showStatus",
         "title": "Show Edge connection status",
+        "category": "Edge Browser"
+      },
+      {
+        "command": "edgeBrowser.uninstall",
+        "title": "Remove everything and uninstall\u2026",
         "category": "Edge Browser"
       }
     ],

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tempDir } from './helpers.mjs';
-import { hasPlaywrightExtension, listEdgeProfiles, PLAYWRIGHT_EXTENSION_ID } from '../src/platform.mjs';
+import { hasPlaywrightExtension, listEdgeProfiles, PLAYWRIGHT_EXTENSION_ID, realEdgeDataDir } from '../src/platform.mjs';
 import { EdgeSession } from '../src/session.mjs';
 import { parseConfig } from '../src/config.mjs';
 
@@ -16,6 +16,19 @@ function fakeUserData() {
 }
 
 describe('edge profiles', () => {
+  test('EDGE_MCP_EDGE_USER_DATA_DIR changes where profiles are read from (Edge Beta/Dev/Canary, portable Edge, tests)', () => {
+    const dir = fakeUserData();
+    const prev = process.env.EDGE_MCP_EDGE_USER_DATA_DIR;
+    process.env.EDGE_MCP_EDGE_USER_DATA_DIR = dir;
+    try {
+      assert.equal(realEdgeDataDir(process.execPath), dir);
+      assert.deepEqual(listEdgeProfiles(realEdgeDataDir(process.execPath)).map(p => p.dir), ['Profile 1', 'Default']);
+    } finally {
+      if (prev === undefined) delete process.env.EDGE_MCP_EDGE_USER_DATA_DIR;
+      else process.env.EDGE_MCP_EDGE_USER_DATA_DIR = prev;
+    }
+  });
+
   test('lists profiles (last used first) and detects the Playwright extension per profile', () => {
     const dir = fakeUserData();
     const profiles = listEdgeProfiles(dir);

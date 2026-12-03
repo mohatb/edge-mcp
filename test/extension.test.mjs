@@ -115,6 +115,36 @@ describe('Edge toggle extension core', () => {
     assert.deepEqual(await t2.disable(), [], 'no warning when it was not the user\'s own setting');
   });
 
+  test('turning off while already off leaves the user\'s own browser settings alone', async () => {
+    const f = fakeVscode({ 'workbench.externalBrowser': 'chrome', 'workbench.browser.enableChatTools': true });
+    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root, home: tempDir('home') });
+    assert.equal(t.enabled, false);
+    assert.deepEqual(await t.disable(), []);
+    assert.equal(f.global['workbench.externalBrowser'], 'chrome');
+    assert.equal(f.global['workbench.browser.enableChatTools'], true);
+  });
+
+  test('deleteData closes Edge first, deletes only the folders it is given and leaves unsafe ones alone', async () => {
+    const t = new EdgeToggle({ vscode: fakeVscode().vscode, context: fakeContext(), root, home: tempDir('home') });
+    const base = tempDir('data');
+    const mine = path.join(base, 'edge-mcp');
+    const other = path.join(base, 'something-else');
+    fs.mkdirSync(path.join(mine, 'profile'), { recursive: true });
+    fs.mkdirSync(other, { recursive: true });
+    const order = [];
+    const results = await t.deleteData({
+      closeBrowser: async () => order.push(fs.existsSync(mine) ? 'closed-while-data-still-there' : 'closed-after-delete'),
+      dirs: [{ dir: mine, what: 'profile', safe: true }, { dir: other, what: 'custom', safe: false }],
+    });
+    assert.deepEqual(order, ['closed-while-data-still-there']);
+    assert.deepEqual(results.map(r => r.status), ['deleted', 'skipped']);
+    assert.ok(!fs.existsSync(mine) && fs.existsSync(other));
+    // a failure to close Edge (for example one this extension did not start) must not stop the cleanup
+    fs.mkdirSync(mine, { recursive: true });
+    const again = await t.deleteData({ closeBrowser: async () => { throw new Error('not ours'); }, dirs: [{ dir: mine, what: 'profile', safe: true }] });
+    assert.equal(again[0].status, 'deleted');
+  });
+
   test('disable restores the previous values exactly (including "unset")', async () => {
     const f = fakeVscode({ 'workbench.browser.enableChatTools': true, 'workbench.externalBrowser': 'chrome', 'editor.tabSize': 4 });
     const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root, home: tempDir('home') });
@@ -196,7 +226,7 @@ describe('extension manifest', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   test('contributes the commands, provider and settings the code uses', () => {
     const ids = pkg.contributes.commands.map(c => c.command);
-    for (const c of ['edgeBrowser.toggle', 'edgeBrowser.enable', 'edgeBrowser.disable', 'edgeBrowser.openEdge', 'edgeBrowser.showStatus']) assert.ok(ids.includes(c), c);
+    for (const c of ['edgeBrowser.toggle', 'edgeBrowser.enable', 'edgeBrowser.disable', 'edgeBrowser.openEdge', 'edgeBrowser.showStatus', 'edgeBrowser.selectProfile', 'edgeBrowser.toggleWindow', 'edgeBrowser.uninstall']) assert.ok(ids.includes(c), c);
     assert.equal(pkg.contributes.mcpServerDefinitionProviders[0].id, 'edgeBrowser.server');
     assert.ok(fs.existsSync(path.join(root, pkg.main)));
     assert.deepEqual(pkg.extensionKind, ['workspace']);
