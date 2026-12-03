@@ -1,5 +1,6 @@
 test/**
 demo/**
+docs/**
 .vscode/**
 .github/**
 .playwright-mcp/**
