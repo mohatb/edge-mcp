@@ -46,6 +46,8 @@ What the toggle does (all user-level, so it applies to every workspace; nothing 
 Settings: `edgeBrowser.mode`, `edgeBrowser.profileDirectory`, `edgeBrowser.showWindow`, `edgeBrowser.port`,
 `edgeBrowser.userDataDir`, `edgeBrowser.edgePath`, `edgeBrowser.allowAttach` (the first three are set by the commands above).
 
+The status bar has two items at the bottom right: **`Edge: ON/OFF`** (click to toggle) and, right next to it, the **current profile** (`Dedicated (background)` or the name of your Edge profile; click to choose another).
+
 **Why the default is "no window":** a visible Edge window takes keyboard focus when it starts and whenever Copilot opens or
 switches tabs (measured: launch, `browser_tabs new/select` steal focus; snapshot, click, type, screenshot and navigate do not; the mouse
 pointer is never moved). Your typing then lands in Edge. Without a window (headless) nothing can touch your input. Turn the window on

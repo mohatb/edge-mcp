@@ -172,6 +172,26 @@ class EdgeToggle {
     return { edgePath, dataDir, profiles, extensionUrl: p.PLAYWRIGHT_EXTENSION_URL };
   }
 
+  /** What the status bar shows for the current profile choice. */
+  async profileLabel() {
+    const cfg = this.config('edgeBrowser');
+    if (cfg.get('mode', 'launch') !== 'extension') {
+      const shown = cfg.get('showWindow', false);
+      return { kind: 'dedicated', text: shown ? 'Dedicated (window)' : 'Dedicated (background)', tooltip: `Dedicated edge-mcp profile, ${shown ? 'Edge window shown (it takes keyboard focus when it starts and on tab switches)' : 'no window, never takes your keyboard'}.` };
+    }
+    const { profiles = [] } = await this.listProfiles();
+    const dir = cfg.get('profileDirectory', '') || profiles.find(p => p.lastUsed)?.dir || 'Default';
+    const p = profiles.find(x => x.dir === dir);
+    const name = p?.name ?? dir;
+    return {
+      kind: 'real',
+      dir,
+      installed: p?.extensionInstalled,
+      text: name,
+      tooltip: `Your Edge profile "${name}" (${dir}${p?.user ? `, ${p.user}` : ''}) via the Playwright Extension. ${p?.extensionInstalled === false ? 'The extension is NOT installed in it yet: browser calls fail until you install it.' : 'You approve each session in Edge.'}`,
+    };
+  }
+
   /** Current choice: undefined profile means the dedicated edge-mcp profile. */
   selection() {
     const cfg = this.config('edgeBrowser');

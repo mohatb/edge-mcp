@@ -9,24 +9,34 @@ function activate(context) {
   const toggle = new EdgeToggle({ vscode, context, root: path.resolve(__dirname, '..'), log });
   context.subscriptions.push(output);
 
+  // Priorities: the profile item (99) sits right next to the on/off switch (100).
   const bar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   bar.command = 'edgeBrowser.toggle';
-  const describeTarget = () => {
-    const cfg = vscode.workspace.getConfiguration('edgeBrowser');
-    if (cfg.get('mode', 'launch') === 'extension') return `my profile ${cfg.get('profileDirectory', '') || '(last used)'}`;
-    return cfg.get('showWindow', false) ? 'dedicated profile, window shown' : 'dedicated profile, background';
-  };
-  const render = () => {
+  const profileBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 99);
+  profileBar.command = 'edgeBrowser.selectProfile';
+  let renderSeq = 0;
+  const render = async () => {
+    const seq = ++renderSeq;
     const on = toggle.enabled;
-    bar.text = on ? `$(globe) Edge: ON` : '$(globe) Edge: OFF';
-    bar.tooltip = on
-      ? `Copilot uses Microsoft Edge: ${describeTarget()}. Click to switch back to the VS Code integrated browser.`
-      : 'Copilot uses the VS Code integrated browser. Click to use Microsoft Edge instead.';
+    bar.text = on ? '$(globe) Edge: ON' : '$(globe) Edge: OFF';
     bar.backgroundColor = on ? new vscode.ThemeColor('statusBarItem.prominentBackground') : undefined;
     bar.show();
+    let label;
+    try {
+      label = await toggle.profileLabel();
+    } catch (e) {
+      label = { kind: 'dedicated', text: 'profile?', tooltip: e.message };
+    }
+    if (seq !== renderSeq) return; // a newer render superseded this one
+    bar.tooltip = on
+      ? `Copilot uses Microsoft Edge. ${label.tooltip} Click to switch back to the VS Code integrated browser.`
+      : 'Copilot uses the VS Code integrated browser. Click to use Microsoft Edge instead.';
+    profileBar.text = `${label.kind === 'real' && label.installed === false ? '$(warning)' : '$(account)'} ${label.text}`;
+    profileBar.tooltip = `${label.tooltip} Click to choose another profile.`;
+    profileBar.show();
   };
   render();
-  context.subscriptions.push(bar, toggle.onDidChange(render));
+  context.subscriptions.push(bar, profileBar, toggle.onDidChange(render));
 
   context.subscriptions.push(
     vscode.lm.registerMcpServerDefinitionProvider('edgeBrowser.server', {

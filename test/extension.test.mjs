@@ -115,6 +115,19 @@ describe('Edge toggle extension core', () => {
     assert.ok(!new EdgeToggle({ vscode: shown.vscode, context: fakeContext(), root }).serverArgs().includes('--headless'));
   });
 
+  test('status bar profile label reflects the dedicated profile, a real profile, and a missing extension', async () => {
+    const f = fakeVscode();
+    const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root });
+    t.listProfiles = async () => ({ profiles: [{ dir: 'Default', name: 'Work', user: 'a@x.com', lastUsed: true, extensionInstalled: false }, { dir: 'Profile 1', name: 'Personal', lastUsed: false, extensionInstalled: true }] });
+    assert.equal((await t.profileLabel()).text, 'Dedicated (background)');
+    await t.useRealProfile('Profile 1');
+    assert.deepEqual(await t.profileLabel().then(l => [l.kind, l.text, l.installed]), ['real', 'Personal', true]);
+    await t.useRealProfile('');
+    const unset = await t.profileLabel();
+    assert.deepEqual([unset.text, unset.installed], ['Work', false], 'empty profile = last used');
+    assert.match(unset.tooltip, /NOT installed/);
+  });
+
   test('profile selection switches between the dedicated profile and a real one', async () => {
     const f = fakeVscode();
     const t = new EdgeToggle({ vscode: f.vscode, context: fakeContext(), root });
