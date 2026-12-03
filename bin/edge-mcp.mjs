@@ -40,7 +40,7 @@ if (cfg.help) {
 } else {
   const { EdgeSession } = await import('../src/session.mjs');
   const { McpProxy } = await import('../src/proxy.mjs');
-  const { INSTRUCTIONS, OWN_TOOLS, makeOwnToolHandler, makeRecovery, makeWatchdog } = await import('../src/tools.mjs');
+  const { INSTRUCTIONS, OWN_TOOLS, makeOwnToolHandler, makeRecovery, makeWatchdog, instructionsFor } = await import('../src/tools.mjs');
 
   const session = new EdgeSession(cfg, log);
   let proxy;
@@ -54,7 +54,7 @@ if (cfg.help) {
     recover: makeRecovery(session, () => proxy),
     watchdog,
     onCallOk,
-    instructions: INSTRUCTIONS,
+    instructions: instructionsFor(cfg),
     log,
   });
   process.on('exit', () => session.close());

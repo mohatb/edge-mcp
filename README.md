@@ -150,8 +150,12 @@ data directory precisely to protect signed-in sessions. For your real profile us
    That is the one moment focus moves to Edge. If you do not approve within 25 s the call returns a message telling you what
    to do instead of blocking; approve, then ask again.
 
-Notes: Playwright's extension can switch tabs in your real window (`browser_tabs select` brings it to the front), so this mode
-is intrusive by nature; use the dedicated profile for unattended work. Setting `PLAYWRIGHT_MCP_EXTENSION_TOKEN` (shown on the
+**Does it take over your input in this mode?** Measured (Edge 155, Playwright Extension 0.6.0, your window already open, Windows
+foreground window and mouse pointer sampled every 100 ms): the mouse pointer never moved; `browser_navigate`, `browser_snapshot`,
+`browser_type`, `browser_click`, `browser_take_screenshot`, `browser_evaluate` and `browser_tabs new` caused **no** focus change.
+Focus moved to Edge only (1) when the *Playwright Extension* connect tab opens (once per session, and again if the connection is
+rebuilt) and (2) on `browser_tabs select`, which raises the window; the server's instructions tell Copilot to avoid `select` in this mode.
+Not measured: whether a new tab becomes the visible tab in your window while you are looking at it. Setting `PLAYWRIGHT_MCP_EXTENSION_TOKEN` (shown on the
 dialog) skips the approval, which weakens the authorization step, so it is off by default.
 
 ## 4. What happens to the integrated browser

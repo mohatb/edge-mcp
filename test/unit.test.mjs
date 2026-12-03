@@ -5,6 +5,7 @@ import os from 'node:os';
 import { parseConfig } from '../src/config.mjs';
 import { edgeArgs } from '../src/edge.mjs';
 import { bridgeCommand } from '../src/wsl-tunnel.mjs';
+import { INSTRUCTIONS, instructionsFor } from '../src/tools.mjs';
 
 describe('config', () => {
   test('defaults to launch mode on loopback port 9222', () => {
@@ -22,6 +23,13 @@ describe('config', () => {
   test('rejects bad values', () => {
     assert.throws(() => parseConfig(['--mode', 'x'], {}), /Invalid --mode/);
     assert.throws(() => parseConfig(['--port', '80'], {}), /Invalid --port/);
+  });
+});
+
+describe('instructions', () => {
+  test('extension mode (the user\'s own window) tells the model to avoid the focus-stealing tab select', () => {
+    assert.equal(instructionsFor({ mode: 'launch' }), INSTRUCTIONS);
+    assert.match(instructionsFor({ mode: 'extension' }), /do NOT call browser_tabs with action "select"/);
   });
 });
 

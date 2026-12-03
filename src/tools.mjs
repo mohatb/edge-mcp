@@ -4,6 +4,13 @@ Do NOT use VS Code's integrated browser tools (openBrowserPage, readPage, screen
 If a browser call fails with a connection error, call edge_status, then edge_connect, then retry. Use browser_tabs to list, select, open and close tabs.
 If a tool reports a "modal state" (alert/confirm/prompt dialog), call browser_handle_dialog first. Use browser_reload / browser_navigate_forward for reload and forward.`;
 
+/** Mode-specific guidance appended to INSTRUCTIONS. In extension mode (the user's real, visible window) browser_tabs "select" raises that window and takes keyboard focus; every other call is silent (measured). */
+export function instructionsFor(cfg) {
+  if (cfg.mode !== 'extension') return INSTRUCTIONS;
+  return `${INSTRUCTIONS}
+The browser here is the user's own Edge window and they are working in other windows meanwhile: do NOT call browser_tabs with action "select" unless it is really necessary, because it brings that window to the front and takes their keyboard focus. Prefer browser_tabs "new" (silent) and work in the current tab.`;
+}
+
 export const OWN_TOOLS = [
   {
     name: 'edge_status',
