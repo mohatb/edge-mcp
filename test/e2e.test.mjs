@@ -182,3 +182,58 @@ describe('fails fast instead of hanging', { skip }, () => {
     assert.ok(took < 12000, `took ${took}ms`);
   });
 });
+
+describe('closing the Edge that edge-mcp started (used before deleting its data)', { skip }, () => {
+  const withState = async (dir, fn) => {
+    const prev = process.env.XDG_STATE_HOME;
+    process.env.XDG_STATE_HOME = dir; // the "launched by edge-mcp" record lives here
+    try {
+      return await fn();
+    } finally {
+      if (prev === undefined) delete process.env.XDG_STATE_HOME;
+      else process.env.XDG_STATE_HOME = prev;
+    }
+  };
+
+  test('closes the Edge it launched, and reports nothing left to close afterwards', async () => {
+    const { EdgeSession } = await import('../src/session.mjs');
+    const { parseConfig } = await import('../src/config.mjs');
+    const { probe } = await import('../src/edge.mjs');
+    const profile = testProfileDir('close');
+    const own = new EdgeSession(parseConfig(['--port', '9339', '--headless', '--user-data-dir', profile], {}));
+    try {
+      await withState(tempDir('state-own'), async () => {
+        await own.ensureReady({ restartChild: async () => {} }); // launches Edge and records it as ours
+        assert.ok(await probe(own.localPort), 'Edge is up');
+        assert.equal(await own.closeBrowser(), true);
+        assert.equal(await probe(own.localPort, 800), undefined, 'Edge is gone');
+        assert.equal(await own.closeBrowser(), false, 'nothing left to close');
+      });
+    } finally {
+      own.close();
+      await closeEdge(9339);
+      removeProfile(profile);
+    }
+  });
+
+  test('never closes an Edge with a debug port that edge-mcp did not start', async () => {
+    const { EdgeSession } = await import('../src/session.mjs');
+    const { parseConfig } = await import('../src/config.mjs');
+    const { launchEdge, probe, waitForEndpoint } = await import('../src/edge.mjs');
+    const profile = testProfileDir('close-stranger');
+    launchEdge({ edgePath, port: 9340, userDataDir: profile, headless: true }); // started by "someone else": no record in the state file
+    const other = new EdgeSession(parseConfig(['--port', '9340', '--allow-attach', '--user-data-dir', profile], {}));
+    try {
+      await withState(tempDir('state-other'), async () => {
+        await other.startTunnelIfNeeded();
+        assert.ok(await waitForEndpoint(other.localPort, 30000), 'the stranger Edge is up');
+        await assert.rejects(() => other.closeBrowser(), /not launched by edge-mcp/);
+        assert.ok(await probe(other.localPort), 'it is still running: it was not closed');
+      });
+    } finally {
+      other.close();
+      await closeEdge(9340);
+      removeProfile(profile);
+    }
+  });
+});

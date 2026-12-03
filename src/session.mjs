@@ -170,6 +170,7 @@ export class EdgeSession {
 
   /** Close the Edge that edge-mcp launched (used to apply a window-mode change). Returns false when nothing is running. */
   async closeBrowser() {
+    await this.startTunnelIfNeeded(); // under WSL the debug port is only reachable through the tunnel
     const version = await probe(this.localPort);
     if (!version) return false;
     if (!(this.cfg.mode === 'launch' && this.trusted(version))) throw new Error('The running Edge was not launched by edge-mcp, so it will not be closed.');
@@ -180,6 +181,13 @@ export class EdgeSession {
       // the connection drops as Edge exits
     }
     this.invalidate();
+    // Wait until Edge is really gone. A single failed probe is not proof: through the WSL tunnel a probe can fail just because it was slow,
+    // so require two in a row.
+    const deadline = Date.now() + 15000;
+    for (let misses = 0; misses < 2 && Date.now() < deadline; ) {
+      misses = (await probe(this.localPort, 2500)) ? 0 : misses + 1;
+      if (misses < 2) await new Promise(r => setTimeout(r, 300));
+    }
     return true;
   }
 
